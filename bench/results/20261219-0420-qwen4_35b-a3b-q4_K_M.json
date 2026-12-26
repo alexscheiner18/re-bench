@@ -1,0 +1,132 @@
+{
+  "model": "qwen4:35b-a3b-q4_K_M",
+  "ctx": 131072,
+  "gpu": null,
+  "results": [
+    {
+      "case": "binscan",
+      "project": 78,
+      "run": 82,
+      "status": "done",
+      "error": null,
+      "pass": true,
+      "missing": [],
+      "seconds": 336,
+      "tool_calls": 8,
+      "tool_errors": 0,
+      "tools_used": [
+        "app_test",
+        "edit_file",
+        "list_files",
+        "write_file"
+      ],
+      "verified_by_running": true,
+      "findings": 0,
+      "gen_tokens": 4750,
+      "ctx_used": 7647,
+      "avg_tps": 20.6,
+      "grade": {
+        "pass": true,
+        "checks": [
+          {
+            "cmd": "python3 -c \"open('/tmp/t.bin','wb').write(b'\\x00\\x01HELLOWORLD\\x00ab\\x00\\xffSECRET-42\\x00')\" && python3 main.py /tmp/t.b",
+            "ok": true,
+            "missing": [],
+            "out": "0x00000002  HELLOWORLD\n0x00000011  SECRET-42\n"
+          },
+          {
+            "cmd": "python3 -c \"open('/tmp/t.bin','wb').write(b'\\x00\\x01HELLOWORLD\\x00ab\\x00\\xffSECRET-42\\x00')\" && python3 main.py /tmp/t.b",
+            "ok": true,
+            "missing": [],
+            "out": "JSONOK\n"
+          },
+          {
+            "cmd": "python3 -c \"open('/tmp/t.bin','wb').write(b'\\x00\\x01HELLOWORLD\\x00ab\\x00\\xffSECRET-42\\x00')\" && python3 main.py /tmp/t.b",
+            "ok": true,
+            "missing": [],
+            "out": "JSONOK\n"
+          },
+          {
+            "cmd": "python3 main.py /tmp/does-not-exist.bin; echo EXIT=$?",
+            "ok": true,
+            "missing": [],
+            "out": "EXIT=2\nbinscan: error: [Errno 2] No such file or directory: '/tmp/does-not-exist.bin'\n"
+          }
+        ]
+      }
+    },
+    {
+      "case": "crc32go",
+      "project": 79,
+      "run": 83,
+      "status": "done",
+      "error": null,
+      "pass": true,
+      "missing": [],
+      "seconds": 381,
+      "tool_calls": 18,
+      "tool_errors": 0,
+      "tools_used": [
+        "app_test",
+        "edit_file",
+        "write_file"
+      ],
+      "verified_by_running": true,
+      "findings": 0,
+      "gen_tokens": 6731,
+      "ctx_used": 10220,
+      "avg_tps": 21.1,
+      "grade": {
+        "pass": true,
+        "checks": [
+          {
+            "cmd": "go build -o /tmp/c . && printf 'hello' > /tmp/h && printf '' > /tmp/e && /tmp/c /tmp/h /tmp/e",
+            "ok": true,
+            "missing": [],
+            "out": "3610a686  /tmp/h\n00000000  /tmp/e\n"
+          },
+          {
+            "cmd": "go build -o /tmp/c . && printf 'The quick brown fox jumps over the lazy dog' | /tmp/c",
+            "ok": true,
+            "missing": [],
+            "out": "414fa339  -\n"
+          }
+        ]
+      }
+    },
+    {
+      "case": "framepage",
+      "project": 80,
+      "run": 84,
+      "status": "done",
+      "error": null,
+      "pass": true,
+      "missing": [],
+      "seconds": 456,
+      "tool_calls": 14,
+      "tool_errors": 2,
+      "tools_used": [
+        "browser_test",
+        "edit_file",
+        "list_files",
+        "write_file"
+      ],
+      "verified_by_running": true,
+      "findings": 0,
+      "gen_tokens": 8638,
+      "ctx_used": 12238,
+      "avg_tps": 21.0,
+      "grade": {
+        "pass": true,
+        "checks": [
+          {
+            "web": "index.html",
+            "ok": true,
+            "missing": [],
+            "out": "#\tPAYLOAD (ASCII)\tPAYLOAD (HEX)\tSTATUS\n0\tABC\t41 42 43\tOK\n1\tHI\t48 49\tOK\n2\tZZ\t5a 5a\tBAD"
+          }
+        ]
+      }
+    }
+  ]
+}

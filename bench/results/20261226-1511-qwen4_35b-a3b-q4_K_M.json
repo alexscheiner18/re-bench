@@ -1,0 +1,34 @@
+{
+  "model": "qwen4:35b-a3b-q4_K_M",
+  "ctx": 131072,
+  "gpu": null,
+  "results": [
+    {
+      "case": "license",
+      "project": 7,
+      "run": 7,
+      "status": "done",
+      "error": null,
+      "pass": true,
+      "missing": [],
+      "seconds": 287,
+      "tool_calls": 11,
+      "tool_errors": 0,
+      "tools_used": [
+        "decompile",
+        "file_info",
+        "hexdump",
+        "python",
+        "r2",
+        "record_finding",
+        "run",
+        "strings"
+      ],
+      "verified_by_running": true,
+      "findings": 1,
+      "gen_tokens": 5113,
+      "ctx_used": 17688,
+      "avg_tps": 28.6
+    }
+  ]
+}

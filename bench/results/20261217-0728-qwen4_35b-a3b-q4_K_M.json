@@ -1,0 +1,66 @@
+{
+  "model": "qwen4:35b-a3b-q4_K_M",
+  "ctx": 131072,
+  "gpu": null,
+  "results": [
+    {
+      "case": "goagent",
+      "project": 45,
+      "run": 48,
+      "status": "done",
+      "error": null,
+      "pass": true,
+      "missing": [],
+      "seconds": 2849,
+      "tool_calls": 54,
+      "tool_errors": 8,
+      "tools_used": [
+        "decompile",
+        "file_info",
+        "gdb",
+        "goresym",
+        "python",
+        "r2",
+        "read_symbol",
+        "record_finding",
+        "search"
+      ],
+      "verified_by_running": true,
+      "findings": 1,
+      "gen_tokens": 17878,
+      "ctx_used": 42462,
+      "avg_tps": 18.9
+    },
+    {
+      "case": "armdebug",
+      "project": 46,
+      "run": 49,
+      "status": "done",
+      "error": null,
+      "pass": true,
+      "missing": [],
+      "seconds": 3358,
+      "tool_calls": 22,
+      "tool_errors": 1,
+      "tools_used": [
+        "decompile",
+        "file_info",
+        "gdb",
+        "get_output",
+        "python",
+        "r2",
+        "read_symbol",
+        "record_finding",
+        "run",
+        "search",
+        "strings",
+        "xrefs"
+      ],
+      "verified_by_running": true,
+      "findings": 1,
+      "gen_tokens": 56504,
+      "ctx_used": 29387,
+      "avg_tps": 18.5
+    }
+  ]
+}

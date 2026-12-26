@@ -1,0 +1,27 @@
+# web app
+fastapi>=0.115
+uvicorn>=0.30
+python-multipart>=0.0.9
+httpx>=0.27
+# tool runtime
+r2pipe>=1.9
+# available to the model's python tool (sandbox)
+capstone>=5.0
+unicorn>=2.1
+pycryptodome>=3.20
+pyelftools>=0.31
+lief>=0.15
+z3-solver>=4.13
+# Windows PE structure/resources, JS beautifier (PyInstaller unpacker: see Dockerfile)
+pefile>=2024.8.26
+jsbeautifier>=1.15
+xdis==6.3.0
+# safe XML parsing for CMSIS-SVD register maps
+defusedxml>=0.7
+# Creator: tests for apps the model builds
+pytest>=8.3
+# headless browser for browser_test
+playwright>=1.50
+# filesystem extractors binwalk/extract use
+ubi_reader>=0.8
+jefferson>=0.4

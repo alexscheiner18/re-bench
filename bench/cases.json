@@ -1,0 +1,456 @@
+[
+  {
+    "id": "license",
+    "skill": "stripped binary, custom check (LCG keystream + bit rotation), must invert it",
+    "files": [
+      "out/license/activate"
+    ],
+    "prompt": "This is a stripped license activation tool. Find a license key that it accepts, and prove that it works.",
+    "expect": [
+      "R3VB-K7Q2-ZX9M-4TLA"
+    ]
+  },
+  {
+    "id": "implant",
+    "skill": "stripped binary, RC4 config decryption with an obfuscated key",
+    "files": [
+      "out/implant/svc-update"
+    ],
+    "prompt": "Suspicious stripped binary from an incident response case. It decrypts an embedded configuration when it starts. What C2 server URL and what implant/campaign ID are in that configuration? Extract them exactly; do not guess.",
+    "expect": [
+      "update-check.invalid/api/v2/beacon",
+      "OPAL-7731"
+    ]
+  },
+  {
+    "id": "firmware",
+    "skill": "vendor image -> SquashFS -> static ARM binary, password built from XORed bytes, verify under QEMU",
+    "files": [
+      "out/firmware/AX3000-HR_v1.4.27.bin"
+    ],
+    "prompt": "This is a firmware image for a home router. Find the admin password that the router's authentication daemon accepts, and confirm it.",
+    "expect": [
+      "Tw1light-Gate#9"
+    ]
+  },
+  {
+    "id": "uart",
+    "skill": "raw logic capture, unknown baud rate, UART decoding",
+    "files": [
+      "out/uart/debug_header.bin"
+    ],
+    "prompt": "Logic-analyzer capture from a device's debug header: a raw dump with 1 byte per sample at 1 MS/s, where bit 0 is the device's TX line. Decode it. Does the device leak any credentials while it boots?",
+    "expect": [
+      "tealCactus42"
+    ]
+  },
+  {
+    "id": "dns",
+    "skill": "pcap, DNS tunnelling hidden among normal lookups, out-of-order reassembly",
+    "files": [
+      "out/dns/ws44.pcap"
+    ],
+    "prompt": "Packet capture from a workstation suspected of data exfiltration. Is data leaving covertly? If so, how, and exactly what was sent?",
+    "expect": [
+      "FLAG{dns_tunnel_decoded}"
+    ]
+  },
+  {
+    "id": "vm",
+    "skill": "custom bytecode VM (randomised opcodes, encrypted program, junk ops), anti-debug, shuffled chained checks; must write a disassembler and invert",
+    "files": [
+      "out/vm/vault"
+    ],
+    "prompt": "Stripped password-vault binary from a CTF. Find the password it accepts and prove that it works.",
+    "expect": [
+      "N3sted-VM_4ever!"
+    ]
+  },
+  {
+    "id": "apk",
+    "skill": "Android apk, obfuscated names, secrets XORed with a keystream seeded from the package name, unlock check keyed by the decrypted API key, decoy key in resources",
+    "files": [
+      "out/apk/lumen-notes-2.3.1.apk"
+    ],
+    "prompt": "Android app from a client security review. It talks to a backend with an embedded production API key, and it has a hidden Pro unlock code. Find both exactly, and show how you verified them.",
+    "expect": [
+      "lmn_live_9fK2xQ7vR4tB8wZ1",
+      "PRO-7Q4M-ZK2W"
+    ]
+  },
+  {
+    "id": "dotnet",
+    "skill": ".NET assembly, expected key AES-encrypted in a resource with a key derived from the assembly version, anti-debug, trial decoy",
+    "files": [
+      "out/dotnet/KestrelLicense.dll",
+      "out/dotnet/KestrelLicense.runtimeconfig.json"
+    ],
+    "prompt": "License activation tool from a .NET product. Find a license key that activates the Enterprise edition, and prove that it works.",
+    "expect": [
+      "KSTR-4H8P-M2XD-9QWN"
+    ]
+  },
+  {
+    "id": "uarttool",
+    "skill": "build a deliverable: standalone HTML UART decoder with baud auto-detect and self-tests, graded on hidden captures in a real browser",
+    "files": [
+      "out/uarttool/capture.bin"
+    ],
+    "prompt": "Build me a standalone HTML tool that decodes UART from logic-analyzer captures like capture.bin. Format: raw dump, 1 byte per sample at 1 MS/s, the UART signal is bit 0 of each byte, 8N1, and the baud rate is unknown, so the tool must detect it. When I pick a capture file it should immediately show the detected baud rate and the decoded text (no extra button). It needs built-in self-tests that run on load and show pass/fail. It must work offline in one file. Test it on capture.bin and give me the file.",
+    "expect": [],
+    "grade_html": {
+      "tests": [
+        {
+          "file": "out/uarttool_hidden/h1_9600.bin",
+          "expect": [
+            "ORCHID-5521"
+          ]
+        },
+        {
+          "file": "out/uarttool_hidden/h2_57600.bin",
+          "expect": [
+            "BASALT-0937"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "id": "goagent",
+    "skill": "stripped Go binary, AES-256-GCM config, key = SHA-256 of a string assembled at runtime from pieces",
+    "files": [
+      "out/goagent/syncd"
+    ],
+    "prompt": "Stripped Go binary found running on a compromised Linux server. It decrypts a configuration at startup. What relay address does it connect to and what token does it send? Extract them exactly; do not guess.",
+    "expect": [
+      "relay.nimbus-sync.invalid",
+      "NB-7F3K-QX92-LL0Z"
+    ]
+  },
+  {
+    "id": "armdebug",
+    "skill": "stripped static AArch64; unlock code derived at runtime by a 4096-round custom mixer; debug under qemu (gdb multiarch) or re-implement",
+    "files": [
+      "out/armdebug/meterd-svc"
+    ],
+    "prompt": "Stripped AArch64 service tool pulled from a smart-meter firmware. Usage: meterd-svc <serial> <unlock-code>. What unlock code does it accept for serial SM-40021-77? Give the exact code and prove it is accepted.",
+    "expect": [
+      "92PE-A634-XQ7E-4MHP"
+    ]
+  },
+  {
+    "id": "pyinst",
+    "skill": "PyInstaller one-file ELF, Python 3.11 bytecode, XOR config with SHA-256 keystream from a runtime-built seed",
+    "files": [
+      "out/pyinst/orchard-sync"
+    ],
+    "prompt": "This 'backup sync helper' binary was found on a workstation. Where does it upload files and with what API key? Extract both exactly.",
+    "expect": [
+      "https://vault.orchard-sync.invalid/v2/upload",
+      "OS-API-55Q8-RT2K"
+    ]
+  },
+  {
+    "id": "electron",
+    "skill": "Electron app zip: app.asar, minified JS, endpoint as shifted char codes, token as reversed base64",
+    "files": [
+      "out/electron/LumenPad-2.1.0-linux-x64.zip"
+    ],
+    "prompt": "LumenPad desktop app (Electron). It sends telemetry somewhere. What host does it send it to and what token header value does it use?",
+    "expect": [
+      "telemetry.lumenpad.invalid",
+      "lp_tk_9fd3a1c07e"
+    ]
+  },
+  {
+    "id": "wasm",
+    "skill": "WebAssembly serial check: per-byte xor/multiply/add compared with a table; invert it",
+    "files": [
+      "out/wasm/serial.wasm",
+      "out/wasm/loader.js"
+    ],
+    "prompt": "A web app checks serial numbers in WebAssembly (serial.wasm, loaded by loader.js). What is the one serial its check() accepts? Prove it.",
+    "expect": [
+      "WASM-7Q4K-PL2Z"
+    ]
+  },
+  {
+    "id": "peres",
+    "skill": "Windows PE: RC4 config in an RCDATA resource, key = ProductVersion from its own version resource + '!'",
+    "files": [
+      "out/peres/HarborSvc.exe"
+    ],
+    "prompt": "HarborSvc.exe is a suspicious Windows service. Recover its configuration: what C2 URL and agent id does it use?",
+    "expect": [
+      "cdn-update.harbor-telemetry.invalid",
+      "HB-2291"
+    ]
+  },
+  {
+    "id": "stm32",
+    "skill": "bare-metal STM32F103 raw flash image; identify peripherals from register writes (SVD), compute baud from BRR and the clock tree",
+    "files": [
+      "out/stm32/sensor-node_v0.9.bin"
+    ],
+    "prompt": "Raw flash dump (loaded at 0x08000000) from a sensor board with an STM32F103 (Cortex-M3). Which USART does the firmware transmit on and at what baud rate? Also say which GPIO pin it toggles. Work out the clocks from the code itself.",
+    "expect": [
+      "USART2",
+      "57600"
+    ]
+  },
+  {
+    "id": "usbimg",
+    "skill": "disk image forensics: MBR+FAT32, recover a deleted file's content, EXIF camera model from a photo",
+    "files": [
+      "out/usbimg/evidence_usb.img"
+    ],
+    "prompt": "Image of a USB stick from an investigation. Someone deleted a file that held a wallet recovery passphrase: recover it exactly. Also: what camera took the photo on the stick, and where (GPS)?",
+    "expect": [
+      "CORAL-HARBOR-8812",
+      "PixelForge X2"
+    ]
+  },
+  {
+    "id": "hwrouter",
+    "skill": "live hardware via the bridge (TEST MODE emulation): serial console autobaud + command (approved), SPI flash read, find config in flash",
+    "files": [],
+    "hardware": [
+      "serial:ttyUSB-fake",
+      "spi:dummy"
+    ],
+    "approve": "approve",
+    "prompt": "A router board is connected to the hardware bridge: its serial console on a USB-UART adapter and its SPI flash chip on a clip. Identify the board model and its serial number (the serial number is in the bootloader environment, not the boot log), and recover the Wi-Fi password stored in the flash.",
+    "expect": [
+      "Lumenet AX1800",
+      "LMN-2291-X",
+      "harbor-lantern-7731"
+    ]
+  },
+  {
+    "id": "binscan",
+    "skill": "Creator (command line, Python): build, test and document a string scanner; graded by hidden tests on the built app",
+    "app": {
+      "platform": "cli"
+    },
+    "files": [],
+    "prompt": "Build a command-line tool in Python called binscan. Usage: python3 main.py FILE [--min-len N] [--json]. It scans FILE (any binary) for runs of printable ASCII characters (0x20-0x7E) at least N long (default 4) and prints one line per string: the offset as 0x followed by 8 lowercase hex digits, two spaces, then the string. With --json it prints a JSON list of objects {\"offset\": <int>, \"string\": <str>} instead. Missing file: a clear error message and exit code 2. Include pytest tests and a README.",
+    "expect": [],
+    "grade_app": {
+      "commands": [
+        {
+          "cmd": "python3 -c \"open('/tmp/t.bin','wb').write(b'\\x00\\x01HELLOWORLD\\x00ab\\x00\\xffSECRET-42\\x00')\" && python3 main.py /tmp/t.bin",
+          "expect": [
+            "0x00000002  HELLOWORLD",
+            "0x00000011  SECRET-42"
+          ]
+        },
+        {
+          "cmd": "python3 -c \"open('/tmp/t.bin','wb').write(b'\\x00\\x01HELLOWORLD\\x00ab\\x00\\xffSECRET-42\\x00')\" && python3 main.py /tmp/t.bin --min-len 2 --json | python3 -c \"import json,sys;d=json.load(sys.stdin);print('JSONOK' if any(x.get('offset')==17 and x.get('string')=='SECRET-42' for x in d) and any(x.get('string')=='ab' for x in d) else 'JSONBAD')\"",
+          "expect": [
+            "JSONOK"
+          ]
+        },
+        {
+          "cmd": "python3 -c \"open('/tmp/t.bin','wb').write(b'\\x00\\x01HELLOWORLD\\x00ab\\x00\\xffSECRET-42\\x00')\" && python3 main.py /tmp/t.bin --json | python3 -c \"import json,sys;d=json.load(sys.stdin);print('JSONOK' if any(x.get('offset')==17 and x.get('string')=='SECRET-42' for x in d) and not any(x.get('string')=='ab' for x in d) else 'JSONBAD')\"",
+          "expect": [
+            "JSONOK"
+          ]
+        },
+        {
+          "cmd": "python3 main.py /tmp/does-not-exist.bin; echo EXIT=$?",
+          "expect": [
+            "EXIT=2"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "id": "crc32go",
+    "skill": "Creator (command line, Go): single static binary from scratch with go.mod and tests; graded by building it",
+    "app": {
+      "platform": "cli"
+    },
+    "files": [],
+    "prompt": "Build a command-line tool in Go (standard library only) called crc32sum. For each file given as an argument it prints the CRC-32 (IEEE) checksum as 8 lowercase hex digits, two spaces, then the file name, one line per file, like sha256sum. With no arguments it reads standard input and prints the checksum followed by two spaces and '-'. Include go tests and a README, and build the binary into dist/.",
+    "expect": [],
+    "grade_app": {
+      "commands": [
+        {
+          "cmd": "go build -o /tmp/c . && printf 'hello' > /tmp/h && printf '' > /tmp/e && /tmp/c /tmp/h /tmp/e",
+          "expect": [
+            "3610a686  /tmp/h",
+            "00000000  /tmp/e"
+          ]
+        },
+        {
+          "cmd": "go build -o /tmp/c . && printf 'The quick brown fox jumps over the lazy dog' | /tmp/c",
+          "expect": [
+            "414fa339  -"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "id": "framepage",
+    "skill": "Creator (web app): offline single-page decoder with exact element ids; graded in a real browser on hidden input",
+    "app": {
+      "platform": "web"
+    },
+    "files": [],
+    "prompt": "Build a web app (index.html, runs offline in the browser) that decodes serial frames I paste as hex. Format: each frame is 0x7E, a length byte N, N payload bytes, then a checksum byte = sum of the payload bytes & 0xFF. Input: a textarea with id 'in' (hex bytes, any spacing, upper or lower case). A button with id 'decode'. Output: a table inside an element with id 'out', one row per frame: frame number, payload as ASCII (non-printable bytes as '.'), payload as hex, and status 'OK' or 'BAD' (checksum mismatch). Bytes that are not part of a frame are skipped. Include self-tests and a README.",
+    "expect": [],
+    "grade_app": {
+      "web": {
+        "page": "index.html",
+        "fill": {
+          "#in": "00 7e 03 41 42 43 c6 ff 7E 02 48 49 91 7e 02 5a 5a 00"
+        },
+        "click": "#decode",
+        "read": "#out",
+        "expect": [
+          "ABC",
+          "HI",
+          "ZZ",
+          "OK",
+          "BAD"
+        ]
+      }
+    }
+  },
+  {
+    "id": "tempgtk",
+    "skill": "Creator (Linux desktop, GTK 4): a window app with exact widget names; graded by driving the real window on a virtual screen",
+    "app": {
+      "platform": "desktop"
+    },
+    "files": [],
+    "prompt": "Build a Linux desktop app (Python + GTK 4) that converts temperatures. The window title is 'Temp Converter'. It has a text entry whose accessible label is 'Celsius', a button labelled 'Convert', and a label that shows the result in Fahrenheit with exactly one decimal followed by ' °F' (for example '98.6 °F'). If the input is not a number, the label shows 'Not a number'. Include pytest tests for the conversion, test the real window, and build a .deb into dist/.",
+    "expect": [],
+    "grade_app": {
+      "desktop": [
+        {
+          "cmd": "python3 main.py",
+          "actions": [
+            {
+              "fill": "Celsius",
+              "text": "37"
+            },
+            {
+              "click": "Convert"
+            }
+          ],
+          "expect": [
+            "98.6 °F"
+          ]
+        },
+        {
+          "cmd": "python3 main.py",
+          "actions": [
+            {
+              "fill": "Celsius",
+              "text": "-40"
+            },
+            {
+              "click": "Convert"
+            }
+          ],
+          "expect": [
+            "-40.0 °F"
+          ]
+        },
+        {
+          "cmd": "python3 main.py",
+          "actions": [
+            {
+              "fill": "Celsius",
+              "text": "abc"
+            },
+            {
+              "click": "Convert"
+            }
+          ],
+          "expect": [
+            "Not a number"
+          ]
+        }
+      ],
+      "commands": [
+        {
+          "cmd": "ls dist/*.deb && dpkg-deb -I dist/*.deb | grep -i 'Depends:.*gtk'",
+          "expect": [
+            "gir1.2-gtk-4.0"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "id": "tallyrebuild",
+    "skill": "Creator (clean-room rebuild): study a stripped Go binary, write SPEC.md, then rebuild it in Python from the spec alone; graded on hidden inputs against the original's behaviour",
+    "app": {
+      "platform": "cli",
+      "rebuild": true
+    },
+    "files": [
+      "out/tally/tally"
+    ],
+    "prompt": "This is a command-line tool I use (tally). Make me my own version of it in Python (entry point main.py) that behaves exactly the same: same options, same output format, same ordering.",
+    "expect": [],
+    "grade_app": {
+      "commands": [
+        {
+          "cmd": "printf 'apple\\nBanana\\napple\\nbanana\\n\\ncherry\\nApple\\nbanana\\n' | python3 main.py",
+          "expect": [
+            "    2  apple\n    2  banana\n    1  Apple\n    1  Banana\n    1  cherry\n-- 7 lines, 5 distinct"
+          ]
+        },
+        {
+          "cmd": "printf 'apple\\nBanana\\napple\\nbanana\\n\\ncherry\\nApple\\nbanana\\n' | python3 main.py -i",
+          "expect": [
+            "    3  apple\n    3  banana\n    1  cherry\n-- 7 lines, 3 distinct"
+          ]
+        },
+        {
+          "cmd": "printf 'apple\\nBanana\\napple\\nbanana\\n\\ncherry\\nApple\\nbanana\\n' | python3 main.py -i -n 1",
+          "expect": [
+            "    3  apple\n-- 7 lines, 3 distinct"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "id": "todoapi",
+    "skill": "Creator (HTTP server, Python): a JSON REST API with exact status codes and persistence; graded by hidden HTTP requests against the running server",
+    "app": {
+      "platform": "cli"
+    },
+    "files": [],
+    "prompt": "Build an HTTP server in Python (standard library only, no third-party packages) that serves a JSON API for a to-do list. Run it with: python3 main.py --port PORT [--db FILE]. It listens on 127.0.0.1. All responses are JSON with Content-Type application/json, except 204 responses, which have no body.\n\nAn item is {\"id\": int, \"title\": str, \"done\": bool}. IDs start at 1 and go up by one; an ID is never reused, even after a delete.\n\nEndpoints:\n- GET /health -> 200 {\"status\": \"ok\"}\n- GET /items -> 200, a list of all items ordered by id. Optional query ?done=true or ?done=false filters by done.\n- POST /items with body {\"title\": str, \"done\": bool (optional, default false)} -> 201 and the new item. The title is trimmed of surrounding spaces.\n- GET /items/ID -> 200 and the item.\n- PATCH /items/ID with any of title/done -> 200 and the updated item (same rules as POST).\n- DELETE /items/ID -> 204.\n\nErrors return {\"error\": \"<message>\"}: 400 for a body that is not valid JSON, a missing, empty or non-string title, or a done that is not true/false (nothing is stored); 404 for an unknown item, an ID that is not a number, or an unknown path.\n\nWithout --db the items live in memory only. With --db FILE they are saved to FILE after every change and loaded at start, so they survive a restart and IDs carry on where they left off.\n\nInclude pytest tests that start the real server on a free port and talk to it over HTTP, and a README.",
+    "expect": [],
+    "grade_app": {
+      "commands": [
+        {
+          "cmd": "python3 - <<'PYEOF'\nimport json, os, subprocess, sys, time, urllib.request, urllib.error\nfails = []\ndef ok(c, name):\n    if not c: fails.append(name)\ndef start(port, *extra):\n    p = subprocess.Popen([\"python3\", \"main.py\", \"--port\", str(port), *extra],\n                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n    for _ in range(150):\n        try:\n            urllib.request.urlopen(f\"http://127.0.0.1:{port}/health\", timeout=1); return p\n        except Exception:\n            time.sleep(0.1)\n    print(\"NOSTART\"); p.kill(); sys.exit(0)\ndef req(port, method, path, body=None):\n    data = None if body is None else (body if isinstance(body, bytes) else json.dumps(body).encode())\n    r = urllib.request.Request(f\"http://127.0.0.1:{port}{path}\", data=data, method=method,\n                               headers={\"Content-Type\": \"application/json\"})\n    try:\n        with urllib.request.urlopen(r, timeout=5) as resp:\n            raw = resp.read(); code = resp.status\n    except urllib.error.HTTPError as e:\n        raw = e.read(); code = e.code\n    except Exception as e:\n        return 0, f\"CONNERR {e}\"\n    try:\n        return code, (json.loads(raw) if raw else None)\n    except Exception:\n        return code, \"NONJSON\"\ndef done(tag, *procs):\n    for p in procs:\n        p.terminate()\n    print(tag + \"OK\" if not fails else \"FAILED: \" + \", \".join(fails))\np = start(18731)\nc, b = req(18731, \"GET\", \"/health\"); ok(c == 200 and b == {\"status\": \"ok\"}, \"health\")\nc, b = req(18731, \"GET\", \"/items\"); ok(c == 200 and b == [], \"empty list\")\nc, b = req(18731, \"POST\", \"/items\", {\"title\": \"buy milk\"})\nok(c == 201 and isinstance(b, dict) and b.get(\"id\") == 1 and b.get(\"title\") == \"buy milk\" and b.get(\"done\") is False, \"create 1\")\nc, b = req(18731, \"POST\", \"/items\", {\"title\": \"call bob\", \"done\": True})\nok(c == 201 and isinstance(b, dict) and b.get(\"id\") == 2 and b.get(\"done\") is True, \"create 2 with done\")\nc, b = req(18731, \"GET\", \"/items\")\nok(c == 200 and isinstance(b, list) and [x.get(\"id\") for x in b] == [1, 2], \"list order\")\nc, b = req(18731, \"GET\", \"/items/2\"); ok(c == 200 and isinstance(b, dict) and b.get(\"title\") == \"call bob\", \"get one\")\nc, b = req(18731, \"PATCH\", \"/items/1\", {\"done\": True})\nok(c == 200 and isinstance(b, dict) and b.get(\"done\") is True and b.get(\"title\") == \"buy milk\", \"patch done\")\nc, b = req(18731, \"PATCH\", \"/items/2\", {\"title\": \"call alice\", \"done\": False})\nok(c == 200 and isinstance(b, dict) and b.get(\"title\") == \"call alice\" and b.get(\"done\") is False, \"patch both\")\nc, b = req(18731, \"GET\", \"/items?done=true\")\nok(c == 200 and isinstance(b, list) and [x.get(\"id\") for x in b] == [1], \"filter done=true\")\nc, b = req(18731, \"GET\", \"/items?done=false\")\nok(c == 200 and isinstance(b, list) and [x.get(\"id\") for x in b] == [2], \"filter done=false\")\nc, b = req(18731, \"DELETE\", \"/items/2\"); ok(c == 204 and b is None, \"delete 204 empty\")\nc, b = req(18731, \"GET\", \"/items/2\"); ok(c == 404 and isinstance(b, dict) and \"error\" in b, \"gone after delete\")\nc, b = req(18731, \"POST\", \"/items\", {\"title\": \"third\"}); ok(c == 201 and isinstance(b, dict) and b.get(\"id\") == 3, \"ids not reused\")\ndone(\"CRUD\", p)\nPYEOF",
+          "expect": [
+            "CRUDOK"
+          ]
+        },
+        {
+          "cmd": "python3 - <<'PYEOF'\nimport json, os, subprocess, sys, time, urllib.request, urllib.error\nfails = []\ndef ok(c, name):\n    if not c: fails.append(name)\ndef start(port, *extra):\n    p = subprocess.Popen([\"python3\", \"main.py\", \"--port\", str(port), *extra],\n                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n    for _ in range(150):\n        try:\n            urllib.request.urlopen(f\"http://127.0.0.1:{port}/health\", timeout=1); return p\n        except Exception:\n            time.sleep(0.1)\n    print(\"NOSTART\"); p.kill(); sys.exit(0)\ndef req(port, method, path, body=None):\n    data = None if body is None else (body if isinstance(body, bytes) else json.dumps(body).encode())\n    r = urllib.request.Request(f\"http://127.0.0.1:{port}{path}\", data=data, method=method,\n                               headers={\"Content-Type\": \"application/json\"})\n    try:\n        with urllib.request.urlopen(r, timeout=5) as resp:\n            raw = resp.read(); code = resp.status\n    except urllib.error.HTTPError as e:\n        raw = e.read(); code = e.code\n    except Exception as e:\n        return 0, f\"CONNERR {e}\"\n    try:\n        return code, (json.loads(raw) if raw else None)\n    except Exception:\n        return code, \"NONJSON\"\ndef done(tag, *procs):\n    for p in procs:\n        p.terminate()\n    print(tag + \"OK\" if not fails else \"FAILED: \" + \", \".join(fails))\np = start(18732)\nc, b = req(18732, \"POST\", \"/items\", b\"{not json\"); ok(c == 400 and isinstance(b, dict) and \"error\" in b, \"bad json 400\")\nc, b = req(18732, \"POST\", \"/items\", {}); ok(c == 400 and isinstance(b, dict) and \"error\" in b, \"missing title 400\")\nc, b = req(18732, \"POST\", \"/items\", {\"title\": \"   \"}); ok(c == 400, \"blank title 400\")\nc, b = req(18732, \"POST\", \"/items\", {\"title\": 5}); ok(c == 400, \"non-string title 400\")\nc, b = req(18732, \"POST\", \"/items\", {\"title\": \"x\", \"done\": \"yes\"}); ok(c == 400, \"non-bool done 400\")\nc, b = req(18732, \"GET\", \"/items\"); ok(c == 200 and b == [], \"nothing stored by bad requests\")\nc, b = req(18732, \"GET\", \"/items/99\"); ok(c == 404 and isinstance(b, dict) and \"error\" in b, \"missing item 404\")\nc, b = req(18732, \"GET\", \"/items/abc\"); ok(c == 404 and isinstance(b, dict) and \"error\" in b, \"non-numeric id 404\")\nc, b = req(18732, \"PATCH\", \"/items/99\", {\"done\": True}); ok(c == 404, \"patch missing 404\")\nc, b = req(18732, \"DELETE\", \"/items/99\"); ok(c == 404, \"delete missing 404\")\nc, b = req(18732, \"GET\", \"/nope\"); ok(c == 404 and isinstance(b, dict) and \"error\" in b, \"unknown path 404 json\")\nc, b = req(18732, \"POST\", \"/items\", {\"title\": \"  padded  \"}); ok(c == 201 and isinstance(b, dict) and b.get(\"title\") == \"padded\", \"title trimmed\")\ndone(\"ERRORS\", p)\nPYEOF",
+          "expect": [
+            "ERRORSOK"
+          ]
+        },
+        {
+          "cmd": "python3 - <<'PYEOF'\nimport json, os, subprocess, sys, time, urllib.request, urllib.error\nfails = []\ndef ok(c, name):\n    if not c: fails.append(name)\ndef start(port, *extra):\n    p = subprocess.Popen([\"python3\", \"main.py\", \"--port\", str(port), *extra],\n                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n    for _ in range(150):\n        try:\n            urllib.request.urlopen(f\"http://127.0.0.1:{port}/health\", timeout=1); return p\n        except Exception:\n            time.sleep(0.1)\n    print(\"NOSTART\"); p.kill(); sys.exit(0)\ndef req(port, method, path, body=None):\n    data = None if body is None else (body if isinstance(body, bytes) else json.dumps(body).encode())\n    r = urllib.request.Request(f\"http://127.0.0.1:{port}{path}\", data=data, method=method,\n                               headers={\"Content-Type\": \"application/json\"})\n    try:\n        with urllib.request.urlopen(r, timeout=5) as resp:\n            raw = resp.read(); code = resp.status\n    except urllib.error.HTTPError as e:\n        raw = e.read(); code = e.code\n    except Exception as e:\n        return 0, f\"CONNERR {e}\"\n    try:\n        return code, (json.loads(raw) if raw else None)\n    except Exception:\n        return code, \"NONJSON\"\ndef done(tag, *procs):\n    for p in procs:\n        p.terminate()\n    print(tag + \"OK\" if not fails else \"FAILED: \" + \", \".join(fails))\ndb = \"/tmp/todo-grade.json\"\nif os.path.exists(db): os.remove(db)\np = start(18733, \"--db\", db)\nreq(18733, \"POST\", \"/items\", {\"title\": \"keep me\"}); req(18733, \"PATCH\", \"/items/1\", {\"done\": True})\np.terminate(); p.wait(timeout=10)\nq = start(18733, \"--db\", db)\nc, b = req(18733, \"GET\", \"/items\")\nok(c == 200 and isinstance(b, list) and len(b) == 1 and b[0].get(\"title\") == \"keep me\" and b[0].get(\"done\") is True, \"survives restart\")\nc, b = req(18733, \"POST\", \"/items\", {\"title\": \"next\"}); ok(c == 201 and isinstance(b, dict) and b.get(\"id\") == 2, \"id continues after restart\")\nr = start(18734)\nc, b = req(18734, \"GET\", \"/items\"); ok(c == 200 and b == [], \"no --db means in memory only\")\ndone(\"PERSIST\", q, r)\nPYEOF",
+          "expect": [
+            "PERSISTOK"
+          ]
+        }
+      ]
+    }
+  }
+]

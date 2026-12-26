@@ -1,0 +1,29 @@
+{
+  "model": "qwen4:35b-a3b-q4_K_M",
+  "ctx": 131072,
+  "gpu": null,
+  "results": [
+    {
+      "case": "uart",
+      "project": 5,
+      "run": 5,
+      "status": "done",
+      "error": null,
+      "pass": true,
+      "missing": [],
+      "seconds": 165,
+      "tool_calls": 7,
+      "tool_errors": 1,
+      "tools_used": [
+        "python",
+        "record_finding",
+        "sigrok"
+      ],
+      "verified_by_running": false,
+      "findings": 1,
+      "gen_tokens": 2813,
+      "ctx_used": 11606,
+      "avg_tps": 28.6
+    }
+  ]
+}

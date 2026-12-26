@@ -1,0 +1,138 @@
+# RE Bench
+
+A workbench for taking programs, firmware and recordings apart, and for building small apps. It runs on your own
+server, and so does the AI model that does the work: you drop a file, ask a question, and a local model goes at it with
+Ghidra, radare2, binwalk and some fifty other tools. Every finding cites the tool output that proves it.
+
+![A finished project: the answer on top, how it got there, and the findings with their proof beside it](docs/pictures/project.png)
+
+## What you can do with it
+
+- **Take things apart.** Programs for Linux, Windows and ARM, Go, .NET, Java and Android, packed Python programs, Electron,
+  WebAssembly, router and chip firmware, disk images, network and logic-analyzer recordings, PDFs and photos.
+- **Build an app.** A web page, a command-line tool, a small server or a Linux desktop program. The model tests what it
+  makes, every change is kept as a version, and it can start from your own code. [More](docs/building-apps.md)
+- **Plan it first, if you like.** Say what you have in mind in a few words; the model asks what it needs to know and writes
+  the prompt for the job with you. [More](docs/plan-it.md)
+- **Use real devices.** A small program on a spare laptop gives it serial consoles, flash chips, logic analyzers and drives.
+  Reading is free, every change asks you first. [More](docs/hardware-bridge.md)
+- **Use a virtual machine.** It installs, clicks and types in a machine of your server. The state from before is saved, and
+  you decide whether to go back to it. [More](docs/virtual-machines.md)
+- **Let it remember.** After a job it writes down what it learned, and looks it up the next time. [More](docs/memory.md)
+
+It works the same on a phone, and can send you a Discord message when a job is done or needs your OK.
+
+<p>
+<img src="docs/pictures/phone-home.png" width="32%" alt="Home on a phone: start something, see what is running and what has finished">
+<img src="docs/pictures/phone-plan.png" width="32%" alt="Plan it on a phone: the model says what is hard and asks what it needs to know">
+<img src="docs/pictures/phone-project.png" width="32%" alt="A project on a phone: the answer and how it got there">
+</p>
+
+The pictures are from real jobs of the model described below. The two files in them were made for this repository's benchmark.
+
+## Read this before you install it
+
+- **There is no login.** Whoever can open the page can use everything in it, connected devices and virtual machines
+  included. Keep it in your home network or behind a VPN, and never forward its port. Until you say otherwise, only the
+  server itself can open it. Docker opens ports past `ufw`, so don't count on that firewall here. Other websites can't use it
+  through your browser (`app/door.py` sees to that).
+- **It runs the files you give it**, in a container without network, with a read-only system and no special rights. That is
+  good protection, not a perfect one, because containers share the server's kernel. For files you don't trust, turn on
+  **Lock down the sandbox**, or let the model run them in a virtual machine.
+- **What leaves your server:** files are never uploaded. With **Use the web** on (the default, a switch per project) the
+  model can send search words to public search engines and read web pages. Building apps downloads libraries from PyPI, npm
+  or the Go servers. Discord and MCP servers get something only if you connect them.
+- **The model makes mistakes.** That is why findings come with proof. Look at it before you rely on one.
+- **Take apart only what is yours, or what you have permission for.**
+
+## What you need
+
+- A Linux server with an x86-64 processor, systemd, Docker and its compose plugin. RE Bench was made and used
+  on Ubuntu Server 26.04.
+- [Ollama](https://ollama.com), installed on the server itself, not in a container.
+- Memory for the model. The default, Qwen 4 35B, is a 36 GB file. It runs on a server with 48 GB of RAM and 12 GB of
+  graphics memory, most of it on the processor, and writes about 30 tokens a second. [Smaller ones](#models) work too.
+- About 60 GB of free disk: the model, 10 GB for the tools, and room to build and work.
+- For **Lock down the sandbox**: Linux 6.12 or newer.
+
+## Install
+
+1. **Let RE Bench reach Ollama.** Normally Ollama only answers programs that run directly on the server, and RE Bench runs in a
+   container. On the server:
+
+   ```bash
+   sudo systemctl edit ollama
+   ```
+
+   Add these two lines where it says so, save, and restart it with `sudo systemctl restart ollama`:
+
+   ```ini
+   [Service]
+   Environment="OLLAMA_HOST=0.0.0.0:11434"
+   ```
+
+   Ollama has no login either, so keep a firewall in front of it. With `ufw`, this lets only containers in:
+   `sudo ufw allow from 172.16.0.0/12 to any port 11434 proto tcp`
+
+2. **Get the model:**
+
+   ```bash
+   ollama pull qwen4:35b-a3b-q4_K_M
+   ```
+
+3. **Get RE Bench** and make its settings file:
+
+   ```bash
+   git clone https://github.com/alexscheiner18/re-bench.git ~/rebench
+   cd ~/rebench
+   cp .env.example .env
+   sed -i "s/^SEARXNG_SECRET=.*/SEARXNG_SECRET=$(openssl rand -hex 32)/" .env
+   ```
+
+4. **Open `.env`** and write the server's address in your home network after `REBENCH_ADDRESS=`, for example
+   `192.168.1.10`. If your server has a different amount of memory or fewer processor threads, change those lines too.
+
+5. **Start it:**
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+   The first time this downloads and builds several gigabytes of tools, so it takes a while.
+
+Now open `http://<that address>:8095`. Under **Setup**, press **Check all** to see that every tool works. To update later:
+`cd ~/rebench && git pull && docker compose up -d --build`. Your projects are kept in Docker volumes.
+
+If other things run on the same server, read [living together with the rest of the server](docs/server.md): how to limit
+Ollama, and what RE Bench watches by itself.
+
+## Models
+
+You pick the model per project. Only one is loaded at a time.
+
+| Model | Size | Notes |
+|---|---|---|
+| `qwen4:35b-a3b-q4_K_M` | 36 GB | The default. All results below are from this one |
+| `qwen3.5:35b-a3b-q4_K_M` | 22 GB | Older and smaller, for when memory is short |
+
+Others from Ollama can be picked too, as long as they can call tools. Nobody has tried how well they do.
+
+## How good is it?
+
+`bench/` has 24 tasks with known answers that the model never gets to see: 17 to take apart, 7 to build. Qwen 4 has solved all
+of them, most within 2 to 30 minutes, but not every time: a password hidden in a small virtual processor in 9 of 10 runs, and
+the settings of a chip's serial port only after four wrong answers and a better tool. [All results](bench/README.md)
+
+Being able to test its own work is what makes the difference. Ten ordinary programming tasks, each checked with ten hidden
+inputs: on its own the model got 4 right on the first try. The same tasks as projects in RE Bench: 9.
+
+## More
+
+- [How it works](docs/how-it-works.md), with a map of the code
+- [The tools](docs/tools.md) the model can use, and how to add your own
+- [What was built and what it taught us](docs/history.md): measurements that may help if you build something like this
+
+## License
+
+[MIT](LICENSE). That covers this repository. The programs the image downloads while it is built (Ghidra, radare2, binwalk,
+Wine and many more) come from their makers and have licenses of their own.

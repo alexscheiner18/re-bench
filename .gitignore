@@ -1,0 +1,11 @@
+# your own settings and secrets
+.env
+.env.*
+!.env.example
+
+__pycache__/
+*.pyc
+data/
+bench/out/
+bench/build/
+bench/*.log

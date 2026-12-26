@@ -1,0 +1,112 @@
+{
+  "model": "qwen4:35b-a3b-q4_K_M",
+  "ctx": 131072,
+  "gpu": null,
+  "results": [
+    {
+      "case": "tempgtk",
+      "project": 84,
+      "run": 88,
+      "status": "done",
+      "error": null,
+      "pass": true,
+      "missing": [],
+      "seconds": 235,
+      "tool_calls": 10,
+      "tool_errors": 0,
+      "tools_used": [
+        "app_gui",
+        "app_test",
+        "list_files",
+        "write_file"
+      ],
+      "verified_by_running": true,
+      "findings": 0,
+      "gen_tokens": 2522,
+      "ctx_used": 7505,
+      "avg_tps": 20.6,
+      "grade": {
+        "pass": true,
+        "checks": [
+          {
+            "cmd": "ls dist/*.deb && dpkg-deb -I dist/*.deb | grep -i 'Depends:.*gtk'",
+            "ok": true,
+            "missing": [],
+            "out": "dist/tempconverter_1.0.0_all.deb\n Depends: python3, python3-gi, gir1.2-gtk-4.0\n"
+          },
+          {
+            "desktop": "python3 main.py",
+            "ok": true,
+            "missing": [],
+            "out": "\n[{\"action\": {\"fill\": \"Celsius\", \"text\": \"37\"}, \"result\": \"set text\"}, {\"action\": {\"click\": \"Convert\"}, \"result\": \"pressed (click)\"}]\n[frame] \"Temp Converter\"\n    [text] \"Celsius\" text=\"37\"\n    [button] \"Convert\"\n      [label] \"Convert\"\n    [label] \"98.6 \u00b0F\""
+          },
+          {
+            "desktop": "python3 main.py",
+            "ok": true,
+            "missing": [],
+            "out": "\n[{\"action\": {\"fill\": \"Celsius\", \"text\": \"-40\"}, \"result\": \"set text\"}, {\"action\": {\"click\": \"Convert\"}, \"result\": \"pressed (click)\"}]\n[frame] \"Temp Converter\"\n    [text] \"Celsius\" text=\"-40\"\n    [button] \"Convert\"\n      [label] \"Convert\"\n    [label] \"-40.0 \u00b0F\""
+          },
+          {
+            "desktop": "python3 main.py",
+            "ok": true,
+            "missing": [],
+            "out": "\n[{\"action\": {\"fill\": \"Celsius\", \"text\": \"abc\"}, \"result\": \"set text\"}, {\"action\": {\"click\": \"Convert\"}, \"result\": \"pressed (click)\"}]\n[frame] \"Temp Converter\"\n    [text] \"Celsius\" text=\"abc\"\n    [button] \"Convert\"\n      [label] \"Convert\"\n    [label] \"Not a number\""
+          }
+        ]
+      }
+    },
+    {
+      "case": "tallyrebuild",
+      "project": 85,
+      "run": 90,
+      "status": "cancelled",
+      "error": "cancelled by user [bench timeout 5400s]",
+      "pass": false,
+      "missing": [],
+      "seconds": 5401,
+      "tool_calls": 198,
+      "tool_errors": 0,
+      "tools_used": [
+        "app_test",
+        "decompile",
+        "edit_file",
+        "file_info",
+        "get_output",
+        "goresym",
+        "list_files",
+        "read_file",
+        "run",
+        "strings",
+        "write_file"
+      ],
+      "verified_by_running": true,
+      "findings": 0,
+      "gen_tokens": 74797,
+      "ctx_used": 77635,
+      "avg_tps": 18.5,
+      "grade": {
+        "pass": true,
+        "checks": [
+          {
+            "cmd": "printf 'apple\\nBanana\\napple\\nbanana\\n\\ncherry\\nApple\\nbanana\\n' | python3 main.py",
+            "ok": true,
+            "missing": [],
+            "out": "    2  apple\n    2  banana\n    1  Apple\n    1  Banana\n    1  cherry\n-- 7 lines, 5 distinct\n"
+          },
+          {
+            "cmd": "printf 'apple\\nBanana\\napple\\nbanana\\n\\ncherry\\nApple\\nbanana\\n' | python3 main.py -i",
+            "ok": true,
+            "missing": [],
+            "out": "    3  apple\n    3  banana\n    1  cherry\n-- 7 lines, 3 distinct\n"
+          },
+          {
+            "cmd": "printf 'apple\\nBanana\\napple\\nbanana\\n\\ncherry\\nApple\\nbanana\\n' | python3 main.py -i -n 1",
+            "ok": true,
+            "missing": [],
+            "out": "    3  apple\n-- 7 lines, 3 distinct\n"
+          }
+        ]
+      }
+    }
+  ]
+}

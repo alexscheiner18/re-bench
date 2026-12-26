@@ -1,0 +1,38 @@
+{
+  "model": "qwen4:35b-a3b-q4_K_M",
+  "ctx": 131072,
+  "gpu": null,
+  "results": [
+    {
+      "case": "hwrouter",
+      "project": 55,
+      "run": 58,
+      "status": "done",
+      "error": null,
+      "pass": true,
+      "missing": [],
+      "seconds": 281,
+      "tool_calls": 14,
+      "tool_errors": 1,
+      "tools_used": [
+        "binwalk_scan",
+        "entropy",
+        "hexdump",
+        "hw_devices",
+        "hw_read",
+        "hw_write",
+        "record_finding",
+        "search",
+        "strings"
+      ],
+      "verified_by_running": false,
+      "findings": 2,
+      "gen_tokens": 2924,
+      "ctx_used": 13879,
+      "avg_tps": 20.2,
+      "approvals": [
+        "serial_send: approve"
+      ]
+    }
+  ]
+}

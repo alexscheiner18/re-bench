@@ -1,0 +1,57 @@
+{
+  "model": "qwen4:35b-a3b-q4_K_M",
+  "ctx": 131072,
+  "gpu": null,
+  "results": [
+    {
+      "case": "tallyrebuild",
+      "project": 86,
+      "run": 92,
+      "status": "done",
+      "error": null,
+      "pass": true,
+      "missing": [],
+      "seconds": 1412,
+      "tool_calls": 122,
+      "tool_errors": 0,
+      "tools_used": [
+        "app_test",
+        "edit_file",
+        "file_info",
+        "goresym",
+        "list_files",
+        "read_file",
+        "run",
+        "write_file"
+      ],
+      "verified_by_running": true,
+      "findings": 0,
+      "gen_tokens": 10965,
+      "ctx_used": 13861,
+      "avg_tps": 19.6,
+      "grade": {
+        "pass": true,
+        "checks": [
+          {
+            "cmd": "printf 'apple\\nBanana\\napple\\nbanana\\n\\ncherry\\nApple\\nbanana\\n' | python3 main.py",
+            "ok": true,
+            "missing": [],
+            "out": "    2  apple\n    2  banana\n    1  Apple\n    1  Banana\n    1  cherry\n-- 7 lines, 5 distinct\n"
+          },
+          {
+            "cmd": "printf 'apple\\nBanana\\napple\\nbanana\\n\\ncherry\\nApple\\nbanana\\n' | python3 main.py -i",
+            "ok": true,
+            "missing": [],
+            "out": "    3  apple\n    3  banana\n    1  cherry\n-- 7 lines, 3 distinct\n"
+          },
+          {
+            "cmd": "printf 'apple\\nBanana\\napple\\nbanana\\n\\ncherry\\nApple\\nbanana\\n' | python3 main.py -i -n 1",
+            "ok": true,
+            "missing": [],
+            "out": "    3  apple\n-- 7 lines, 3 distinct\n"
+          }
+        ]
+      }
+    }
+  ]
+}

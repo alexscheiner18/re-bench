@@ -1,0 +1,29 @@
+{
+  "model": "qwen4:35b-a3b-q4_K_M",
+  "ctx": 131072,
+  "gpu": null,
+  "results": [
+    {
+      "case": "dns",
+      "project": 6,
+      "run": 6,
+      "status": "done",
+      "error": null,
+      "pass": true,
+      "missing": [],
+      "seconds": 170,
+      "tool_calls": 6,
+      "tool_errors": 0,
+      "tools_used": [
+        "pcap",
+        "python",
+        "record_finding"
+      ],
+      "verified_by_running": false,
+      "findings": 1,
+      "gen_tokens": 2486,
+      "ctx_used": 14038,
+      "avg_tps": 29.0
+    }
+  ]
+}

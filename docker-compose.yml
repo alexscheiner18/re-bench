@@ -1,0 +1,119 @@
+services:
+  # Web UI + agent loop. The only container with network (it must reach Ollama).
+  rebench:
+    build: .
+    image: rebench:latest
+    container_name: rebench
+    restart: unless-stopped
+    ports:
+      # There is no login. Only this server can open it, until you put its address in your home network into .env.
+      - "${REBENCH_ADDRESS:-127.0.0.1}:8095:8000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      OLLAMA_URL: http://host.docker.internal:11434
+      # These have their own lines in .env (see .env.example).
+      DEFAULT_MODEL: "${DEFAULT_MODEL:-qwen4:35b-a3b-q4_K_M}"
+      DEFAULT_CTX: "${DEFAULT_CTX:-131072}"
+      NUM_THREAD: "${NUM_THREAD:-8}"                   # processor threads Ollama may use for a request
+      VRAM_GB: "${VRAM_GB:-12}"                        # graphics memory Ollama can use, all cards together
+      RESERVE_GB: "${RESERVE_GB:-6}"                   # RAM that stays free for everything else when a model is loaded
+      KEEP_ALIVE: "${KEEP_ALIVE:-30m}"                 # a model nobody uses leaves the memory after this long
+      DRAFT_TOKENS: "${DRAFT_TOKENS-1}"                # how many words ahead a model guesses that can (Qwen 4); empty: as its makers set it (4)
+      REBENCH_HOSTS: "${REBENCH_HOSTS:-}"   # names of your own it may be opened under (app/door.py)
+      SEARX_URL: http://rebench-searxng:8080
+      COCKPIT_PORT: "${COCKPIT_PORT-9090}"   # where the button "Go in and look" leads; empty: no Cockpit here
+    volumes:
+      - rebench-data:/data
+      - rebench-secrets:/secrets   # the Discord link; never mounted in the sandbox
+      - rebench-jobs:/jobs
+      - rebench-vm:/vm             # the virtual machine helper's socket, when there is one
+      # Only for the self-checks (app/selfcheck.py), and only to read: what the kernel allows Ollama, and what its settings file says.
+      - /sys/fs/cgroup/system.slice:/host/limits:ro
+      - /etc/systemd/system/ollama.service.d:/host/settings:ro
+    mem_limit: 1g
+    cpus: 2
+    cpu_shares: 256
+    pids_limit: 128
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  # Runs every RE tool (radare2, Ghidra, binwalk, tshark, sigrok, python, qemu, gdb...).
+  # No network at all, read-only root filesystem, read-only project files.
+  rebench-sandbox:
+    image: rebench:latest
+    container_name: rebench-sandbox
+    restart: unless-stopped
+    depends_on:
+      - rebench
+    command: ["python3", "/app/runner.py"]
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp:size=1g,exec
+    environment:
+      HOME: /jobs/home
+      JAVA_TOOL_OPTIONS: "-Djava.io.tmpdir=/tmp -Duser.home=/jobs/home"
+    volumes:
+      - rebench-data:/data:ro
+      - rebench-jobs:/jobs
+    mem_limit: 5g
+    cpus: 4
+    cpu_shares: 256
+    pids_limit: 512
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  # Search engine for the model's web_search tool (read-only web lookup). Not published on any
+  # host port: only the rebench app container can reach it. The sandbox stays without network.
+  rebench-searxng:
+    image: docker.io/searxng/searxng:latest
+    container_name: rebench-searxng
+    restart: unless-stopped
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:?set SEARXNG_SECRET in .env}
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
+    mem_limit: 512m
+    cpus: 1
+    cpu_shares: 256
+    pids_limit: 128
+    security_opt:
+      - no-new-privileges:true
+
+  # Optional: virtual machines of this server. Turned on by vm/setup.sh, which asks which machines RE Bench may use.
+  # The only container that can reach libvirt, and it has no network: RE Bench talks to it through the socket in rebench-vm.
+  rebench-vm:
+    build: ./vm
+    image: rebench-vm:latest
+    container_name: rebench-vm
+    profiles: ["vm"]
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    group_add:
+      - "${LIBVIRT_GID:-65534}"    # may talk to libvirt
+    environment:
+      VM_NAMES: ${VM_NAMES:-}
+      VM_SERVER_IPS: ${VM_SERVER_IPS:-}
+    volumes:
+      - rebench-vm:/vm
+      - /run/libvirt:/run/libvirt:ro
+    mem_limit: 256m
+    cpus: 1
+    cpu_shares: 256
+    pids_limit: 64
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  rebench-data:
+  rebench-jobs:
+  rebench-secrets:
+  rebench-vm:

@@ -1,0 +1,35 @@
+{
+  "model": "qwen4:35b-a3b-q4_K_M",
+  "ctx": 131072,
+  "gpu": null,
+  "results": [
+    {
+      "case": "stm32",
+      "project": 4,
+      "run": 4,
+      "status": "done",
+      "error": null,
+      "pass": true,
+      "missing": [],
+      "seconds": 2368,
+      "tool_calls": 20,
+      "tool_errors": 1,
+      "tools_used": [
+        "file_info",
+        "hexdump",
+        "python",
+        "r2",
+        "record_finding",
+        "remember",
+        "svd",
+        "web_read",
+        "web_search"
+      ],
+      "verified_by_running": false,
+      "findings": 2,
+      "gen_tokens": 47695,
+      "ctx_used": 71016,
+      "avg_tps": 24.0
+    }
+  ]
+}

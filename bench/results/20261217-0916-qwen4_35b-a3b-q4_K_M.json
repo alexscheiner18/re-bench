@@ -1,0 +1,31 @@
+{
+  "model": "qwen4:35b-a3b-q4_K_M",
+  "ctx": 131072,
+  "gpu": null,
+  "results": [
+    {
+      "case": "usbimg",
+      "project": 54,
+      "run": 57,
+      "status": "done",
+      "error": null,
+      "pass": true,
+      "missing": [],
+      "seconds": 132,
+      "tool_calls": 13,
+      "tool_errors": 1,
+      "tools_used": [
+        "disk",
+        "list_files",
+        "metadata",
+        "python",
+        "record_finding"
+      ],
+      "verified_by_running": false,
+      "findings": 2,
+      "gen_tokens": 1825,
+      "ctx_used": 7922,
+      "avg_tps": 20.5
+    }
+  ]
+}
