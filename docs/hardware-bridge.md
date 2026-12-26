@@ -10,7 +10,7 @@ model may use. A bridge that's switched off just shows as offline; the others ke
 
 ## How it stays safe
 
-- **No shell.** The bridge (`bridge/rebench_bridge.py`) accepts only 14 named operations, each with checked
+- **No shell.** The bridge (`bridge/rebench_bridge.py`) accepts only 17 named operations, each with checked
   settings. Anything else is refused.
 - **You choose the devices.** Tick them when you start something on Home, or later in the project's Hardware tab. The
   model can only use devices you tick there.
@@ -46,6 +46,8 @@ model may use. A bridge that's switched off just shows as offline; the others ke
 | spi_flash_read | read | CH341A / FT2232 / Pi SPI | flashrom (read until two reads match) |
 | i2c_scan, swd_regs, swd_dump | caution | I2C / debug probe | i2cdetect, OpenOCD |
 | serial_send, spi_flash_write, swd_program | write | | pyserial, flashrom, OpenOCD |
+| android_info, android_screenshot | read | Android phone with USB debugging on | adb |
+| apk_install | write | Android phone with USB debugging on | adb |
 
 Results land in the project under `hardware/` and the normal tools analyse them (disk, binwalk, sigrok,
 decompile...).

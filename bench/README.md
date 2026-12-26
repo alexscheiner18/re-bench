@@ -60,4 +60,5 @@ here, and all four were solved.
 browser.
 
 [REPORT.md](REPORT.md) has the newest run of every case with its steps and speed, `results/` the raw numbers. There are also first
-runs of Qwen 3.5 35B and Qwen 3.8 27B: on the five oldest cases both ended up at five of five, after repairs to the tools.
+runs of Qwen 3.5 35B and Qwen 3.8 27B: on the five oldest cases both ended up at five of five, after repairs to the tools. The
+[uncensored Qwen 4](../docs/uncensored-model.md) solved the four building tasks it was given.

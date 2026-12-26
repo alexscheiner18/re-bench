@@ -1,0 +1,53 @@
+{
+  "model": "qwen4-uncensored:35b-q4",
+  "ctx": 131072,
+  "gpu": null,
+  "results": [
+    {
+      "case": "todoapi",
+      "project": 88,
+      "run": 94,
+      "status": "done",
+      "error": null,
+      "pass": true,
+      "missing": [],
+      "seconds": 1092,
+      "tool_calls": 20,
+      "tool_errors": 0,
+      "tools_used": [
+        "app_test",
+        "edit_file",
+        "remember",
+        "write_file"
+      ],
+      "verified_by_running": true,
+      "findings": 0,
+      "gen_tokens": 13197,
+      "ctx_used": 18813,
+      "avg_tps": 18.8,
+      "grade": {
+        "pass": true,
+        "checks": [
+          {
+            "cmd": "python3 - <<'PYEOF'\nimport json, os, subprocess, sys, time, urllib.request, urllib.error\nfails = []\ndef ok(c, name):\n   ",
+            "ok": true,
+            "missing": [],
+            "out": "CRUDOK\n"
+          },
+          {
+            "cmd": "python3 - <<'PYEOF'\nimport json, os, subprocess, sys, time, urllib.request, urllib.error\nfails = []\ndef ok(c, name):\n   ",
+            "ok": true,
+            "missing": [],
+            "out": "ERRORSOK\n"
+          },
+          {
+            "cmd": "python3 - <<'PYEOF'\nimport json, os, subprocess, sys, time, urllib.request, urllib.error\nfails = []\ndef ok(c, name):\n   ",
+            "ok": true,
+            "missing": [],
+            "out": "PERSISTOK\n"
+          }
+        ]
+      }
+    }
+  ]
+}

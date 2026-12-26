@@ -30,6 +30,25 @@ It works the same on a phone, and can send you a Discord message when a job is d
 
 The pictures are from real jobs of the model described below. The two files in them were made for this repository's benchmark.
 
+## All the tools
+
+The model has 54 tools. Behind them stand about 90 programs and libraries, and RE Bench brings nearly all of
+them along.
+
+| For | The model's tools | Programs behind them |
+|---|---|---|
+| Files and text | `list_files` `file_info` `read_file` `pdf_text` `strings` `hexdump` `search` `metadata` `diff` | file, Detect It Easy, ExifTool, Poppler, radiff2 |
+| Programs | `r2` `decompile` `decompile_managed` `read_symbol` `gdb` `xrefs` `annotate` `capa` `floss` `goresym` `demangle` | Ghidra, radare2, GDB, jadx, ILSpy, pycdc, capa, FLOSS, GoReSym, WABT |
+| Firmware and disks | `binwalk_scan` `extract` `entropy` `find_crypto` `disk` `svd` `yara` | binwalk, unblob, vmlinux-to-elf, 7-Zip, UPX, UEFIExtract, The Sleuth Kit, PhotoRec, YARA, register maps of 38 chips |
+| Signals and network | `pcap` `sigrok` | tshark (Wireshark), sigrok |
+| Hardware | `hw_devices` `hw_read` `hw_write` `hw_job` | ddrescue, smartmontools, flashrom, OpenOCD, pySerial, i2c-tools, adb |
+| Virtual machine | `vm_run` `vm_copy` `vm_screen` `vm_reset` | libvirt |
+| Building and running | `python` `run` `write_file` `edit_file` `manage_file` `deps_fetch` `app_test` `app_gui` `browser_test` | QEMU, Wine, Python, GCC, Go, Node.js, Java, .NET, GTK 4, Chromium, Volatility 3 |
+| Web | `web_search` `web_read` | SearXNG |
+| Notes and memory | `record_finding` `recall` `remember` `get_output` `tool_catalog` `load_tools` | SQLite |
+
+[The full list](docs/tools.md) says what each one does, with versions and links. You can add your own, too.
+
 ## Read this before you install it
 
 - **There is no login.** Whoever can open the page can use everything in it, connected devices and virtual machines
@@ -113,6 +132,7 @@ You pick the model per project. Only one is loaded at a time.
 | Model | Size | Notes |
 |---|---|---|
 | `qwen4:35b-a3b-q4_K_M` | 36 GB | The default. All results below are from this one |
+| `qwen4-uncensored:35b-q4` | 39 GB | Qwen 4 without its refusals, made by [AtomicChat](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF). It isn't in Ollama's library: [how to get it](docs/uncensored-model.md) |
 | `qwen3.5:35b-a3b-q4_K_M` | 22 GB | Older and smaller, for when memory is short |
 
 Others from Ollama can be picked too, as long as they can call tools. Nobody has tried how well they do.
@@ -129,7 +149,8 @@ inputs: on its own the model got 4 right on the first try. The same tasks as pro
 ## More
 
 - [How it works](docs/how-it-works.md), with a map of the code
-- [The tools](docs/tools.md) the model can use, and how to add your own
+- [All the tools](docs/tools.md), and how to add your own
+- [The uncensored model](docs/uncensored-model.md)
 - [What was built and what it taught us](docs/history.md): measurements that may help if you build something like this
 
 ## License

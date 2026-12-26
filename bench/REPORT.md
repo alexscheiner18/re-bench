@@ -56,31 +56,41 @@ context 128K, GPU layers auto · `20261216-1733-qwen4_35b-a3b-q4_K_M.json, 20261
 | tallyrebuild | PASS (done) | 23m32s | 122 | 0 | yes | 19.6 | - |
 | todoapi | PASS (done) | 11m19s | 11 | 0 | yes | 22.1 | - |
 
+## qwen4-uncensored:35b-q4  (4/4 passed)
+context 128K, GPU layers auto · `20261219-0515-qwen4-uncensored_35b-q4.json, 20261219-1510-qwen4-uncensored_35b-q4.json`
+
+| case | result | time | tool calls | errors | verified by running | avg tok/s | missing |
+|---|---|---|---|---|---|---|---|
+| binscan | PASS (done) | 6m55s | 19 | 0 | yes | 18.8 | - |
+| crc32go | PASS (done) | 6m42s | 20 | 2 | yes | 18.2 | - |
+| framepage | PASS (done) | 38m58s | 102 | 16 | yes | 18.8 | - |
+| todoapi | PASS (done) | 18m12s | 20 | 0 | yes | 18.8 | - |
+
 ## Side by side
 
-| case | qwen3.5:35b-a3b-q4_K_M | qwen3.8:27b-q4_K_M | qwen4:35b-a3b-q4_K_M |
-|---|---|---|---|
-| license | ✅ 12m | ✅ 30m | ✅ 4m |
-| implant | ✅ 29m | ✅ 75m | ✅ 7m |
-| firmware | ✅ 14m | ✅ 24m | ✅ 6m |
-| uart | ✅ 1m | ✅ 3m | ✅ 2m |
-| dns | ✅ 4m | ✅ 9m | ✅ 2m |
-| vm | ❌ 50m | - | ✅ 12m |
-| apk | - | - | ✅ 26m |
-| dotnet | - | - | ✅ 10m |
-| uarttool | - | - | ✅ 28m |
-| goagent | - | - | ✅ 7m |
-| armdebug | - | - | ✅ 54m |
-| pyinst | - | - | ✅ 5m |
-| electron | - | - | ✅ 2m |
-| wasm | - | - | ✅ 9m |
-| peres | - | - | ✅ 21m |
-| stm32 | - | - | ✅ 39m |
-| usbimg | - | - | ✅ 1m |
-| hwrouter | - | - | ✅ 3m |
-| binscan | - | - | ✅ 5m |
-| crc32go | - | - | ✅ 6m |
-| framepage | - | - | ✅ 7m |
-| tempgtk | - | - | ✅ 3m |
-| tallyrebuild | - | - | ✅ 23m |
-| todoapi | - | - | ✅ 11m |
+| case | qwen3.5:35b-a3b-q4_K_M | qwen3.8:27b-q4_K_M | qwen4:35b-a3b-q4_K_M | qwen4-uncensored:35b-q4 |
+|---|---|---|---|---|
+| license | ✅ 12m | ✅ 30m | ✅ 4m | - |
+| implant | ✅ 29m | ✅ 75m | ✅ 7m | - |
+| firmware | ✅ 14m | ✅ 24m | ✅ 6m | - |
+| uart | ✅ 1m | ✅ 3m | ✅ 2m | - |
+| dns | ✅ 4m | ✅ 9m | ✅ 2m | - |
+| vm | ❌ 50m | - | ✅ 12m | - |
+| apk | - | - | ✅ 26m | - |
+| dotnet | - | - | ✅ 10m | - |
+| uarttool | - | - | ✅ 28m | - |
+| goagent | - | - | ✅ 7m | - |
+| armdebug | - | - | ✅ 54m | - |
+| pyinst | - | - | ✅ 5m | - |
+| electron | - | - | ✅ 2m | - |
+| wasm | - | - | ✅ 9m | - |
+| peres | - | - | ✅ 21m | - |
+| stm32 | - | - | ✅ 39m | - |
+| usbimg | - | - | ✅ 1m | - |
+| hwrouter | - | - | ✅ 3m | - |
+| binscan | - | - | ✅ 5m | ✅ 6m |
+| crc32go | - | - | ✅ 6m | ✅ 6m |
+| framepage | - | - | ✅ 7m | ✅ 38m |
+| tempgtk | - | - | ✅ 3m | - |
+| tallyrebuild | - | - | ✅ 23m | - |
+| todoapi | - | - | ✅ 11m | ✅ 18m |
