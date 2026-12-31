@@ -302,14 +302,23 @@ def test_go():
     for bad in ("-x", "file:///etc", "a b", "nodots/x"):
         check(f"'{bad}' is refused", not use(pid, "deps_fetch", packages=[bad], kind="go")[0])
     t0 = time.time()
-    ok, t, _ = sandboxed(pid, "app_test", command="GOOS=windows GOARCH=amd64 go build -o dist/x.exe . && wine64 dist/x.exe", timeout=400)
-    print(f"     (Windows build and try: {time.time() - t0:.0f} s)")
-    check("a Windows program can be built and tried", ok and "hello from a module" in t and "x.exe" in t, t)
-    ok, t, _ = sandboxed(pid, "app_test", command="cmd() { wine64 dist/x.exe; }; mkdir -p dist; GOOS=windows go build -o dist/x.exe . && cmd")
-    time.sleep(1)
-    left = [s for p in Path("/proc").glob("[0-9]*/stat") if "wine" in (s := p.read_text()) and ") Z " not in s]
-    check("the second time works too, and nothing is left running", ok and "hello from a module" in t and not left, (t, left))
-    print(f"     (again: {time.time() - t0:.0f} s for both)")
+    build = "GOOS=windows GOARCH=amd64 go build -o dist/x.exe ."
+    if tools_impl.HERE == "amd64":
+        ok, t, _ = sandboxed(pid, "app_test", command=build + " && wine64 dist/x.exe", timeout=400)
+        print(f"     (Windows build and try: {time.time() - t0:.0f} s)")
+        check("a Windows program can be built and tried", ok and "hello from a module" in t and "x.exe" in t, t)
+        ok, t, _ = sandboxed(pid, "app_test", command="cmd() { wine64 dist/x.exe; }; mkdir -p dist; GOOS=windows go build -o dist/x.exe . && cmd")
+        time.sleep(1)
+        left = [s for p in Path("/proc").glob("[0-9]*/stat") if "wine" in (s := p.read_text()) and ") Z " not in s]
+        check("the second time works too, and nothing is left running", ok and "hello from a module" in t and not left, (t, left))
+        print(f"     (again: {time.time() - t0:.0f} s for both)")
+    real, tools_impl.HERE = tools_impl.HERE, "arm64"
+    t0 = time.time()
+    ok, t, _ = sandboxed(pid, "app_test", command=build + " && wine64 dist/x.exe", timeout=400)
+    check("on ARM64 it can't be tried: that is said right away, with what to do", not ok and "ARM64 processor" in t and "leave out wine64" in t and time.time() - t0 < 10, (time.time() - t0, t))
+    ok, t, _ = sandboxed(pid, "app_test", command=build)
+    check("... but it can be built", ok and "x.exe" in t, t)
+    tools_impl.HERE = real
     t0 = time.time()
     ok, t, _ = sandboxed(pid, "app_test", command="GOARCH=arm64 go build -o dist/x-arm64 . && qemu-aarch64 dist/x-arm64", timeout=400)
     print(f"     (ARM build and try: {time.time() - t0:.0f} s)")

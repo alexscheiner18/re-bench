@@ -29,6 +29,7 @@ import hashlib
 import io
 import json
 import os
+import platform as computer
 import re
 import shutil
 import subprocess
@@ -554,6 +555,7 @@ def _pin(wheel: str) -> str:
 
 # ---------------------------------------------------------------- the builder prompt
 
+ARM64 = computer.machine() in ("aarch64", "arm64")
 PLATFORM_RULES = {
     "cli": """Platform: COMMAND-LINE TOOL for Linux.
 - Default to Python 3.14 (standard library first; argparse for options). Use Go when the user asks for it or a \
@@ -567,7 +569,7 @@ README.md with install and usage examples.
 - For Windows or an ARM device (a phone, a Pi) use Go, so the user gets one file that just runs: \
 'GOOS=windows GOARCH=amd64 go build -o dist/<name>.exe .' (try it with 'wine64 dist/<name>.exe'), \
 'GOARCH=arm64 go build -o dist/<name>-arm64 .' (try it with 'qemu-aarch64 dist/<name>-arm64'). For C on ARM: \
-'aarch64-linux-gnu-gcc -static'.""",
+'aarch64-linux-gnu-gcc -static'.""".replace("try it with 'wine64 dist/<name>.exe'", "it can't be tried on this computer, tell the user" if ARM64 else "try it with 'wine64 dist/<name>.exe'"),
     "web": """Platform: WEB APP that runs entirely in the browser (static files, no server).
 - index.html at the top of the app folder; CSS and JS in separate files next to it (style.css, app.js) or \
 inline. Plain modern JavaScript: no build step, no CDN links or other network access (the app must work \

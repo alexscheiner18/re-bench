@@ -26,6 +26,7 @@ STATE = Path(os.environ.get("REBENCH_STATE", "/jobs"))   # a locked project has 
 GHIDRA_CACHE = STATE / "ghidra/cache"
 GHIDRA_HOME = Path("/opt/ghidra")
 HERE = "arm64" if platform.machine() in ("aarch64", "arm64") else "amd64"      # the processor of this computer
+NO_WINE = "this computer has an ARM64 processor, where Wine can't run Windows programs made for PCs."
 GHIDRA_SCRIPTS = "/opt/rebench/ghidra_scripts"
 
 
@@ -2504,6 +2505,8 @@ def t_app_test(pid, a, out, work):
             env.update(dsp.env(work))
             return _app_exec(pid, app, env, notes, cmd, a, out, work, gui=True)
     if re.search(r"\bwine(64)?\b", cmd):       # trying the app's Windows build
+        if HERE == "arm64":     # it would only hang there until its time is up
+            raise ToolError(NO_WINE + " Build the program without trying it (leave out wine64), and tell the user that it wasn't tried.")
         with _wine(work):
             env.update({k: v for k, v in _wine_env(work, False).items() if k.startswith(("WINE", "XDG"))})
             env.pop("TMPDIR")       # this Wine crashes at the start when it is set
@@ -3014,7 +3017,7 @@ def t_run(pid, a, out, work):
         managed = "java"
     elif "PE32" in ft and "MS Windows" in ft:
         if HERE == "arm64" and not re.search(NATIVE[HERE], ft, re.I):
-            raise ToolError("this computer has an ARM64 processor, where Wine can't run Windows programs made for PCs. Read the program instead: decompile, capa, floss, strings.")
+            raise ToolError(NO_WINE + " Read the program instead: decompile, capa, floss, strings.")
         return _run_wine(pid, p, a, work)
     elif "WebAssembly" in ft:
         return _run_wasm(p, a, work)
