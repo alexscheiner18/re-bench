@@ -91,8 +91,18 @@ them along.
    Environment="OLLAMA_HOST=0.0.0.0:11434"
    ```
 
-   Ollama has no login either, so keep a firewall in front of it. With `ufw`, this lets only containers in:
-   `sudo ufw allow from 172.16.0.0/12 to any port 11434 proto tcp`
+   **Ollama has no login either, and now your whole network can reach it,** so it needs a firewall in front of it. With `ufw`,
+   this lets only containers in:
+
+   ```bash
+   sudo ufw allow from 172.16.0.0/12 to any port 11434 proto tcp
+   sudo ufw status
+   ```
+
+   If the second line says `inactive`, the firewall is off and **nothing is protected yet**. Before you turn it on, let
+   SSH through, or you lock yourself out: `sudo ufw allow OpenSSH`, then `sudo ufw enable`. Other programs on this server that
+   are used over the network then need a rule of their own, containers don't. To be sure, open
+   `http://<address of this server>:11434` on another computer: it must not answer.
 
 2. **Get the model:**
 

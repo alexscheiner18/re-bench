@@ -66,13 +66,18 @@ A Pi Zero 2 W is too small (512 MB of RAM, one USB port, too slow for imaging dr
 
 ## Setting up a Windows PC
 
+**This has not been tried on a real Windows PC yet.** The scripts were only checked for syntax errors, so take a Linux
+computer if you can.
+
 The bridge is Linux software, so on Windows 10/11 it runs inside WSL2, in its own small Debian called
-`rebench-bridge`. Your other WSL distros aren't touched.
+`rebench-bridge`. The files in your other WSL distros aren't touched.
 
 1. Copy the `bridge` folder to the PC.
 2. Open PowerShell **as administrator** and run:
    `powershell -ExecutionPolicy Bypass -File <path>\bridge\windows\setup.ps1 -ServerAddress <address of your server>`
    It:
+   - says what it is going to do and asks. WSL has to restart, which ends everything that runs in it, Docker Desktop
+     too. It shows what is running, so you can save your work first;
    - installs WSL if needed (then asks for one restart and a re-run) and the `rebench-bridge` Debian, with
      systemd on;
    - switches WSL to **mirrored networking** in `%USERPROFILE%\.wslconfig`, after asking you. This applies to
@@ -96,7 +101,6 @@ Limits on Windows:
   (as administrator, with the drive offline in Windows). For drives, use a Linux computer.
 - **Image space.** Images and dumps are stored inside WSL's virtual disk, which grows on C:.
 - **Mirrored networking needs Windows 11 22H2 or newer.**
-- **Not yet run on a real Windows PC.** The scripts were syntax-checked only.
 
 To update a bridge later, copy the new `bridge` folder over and run the installer again (`install.sh` or
 `setup.ps1`). It keeps the token.

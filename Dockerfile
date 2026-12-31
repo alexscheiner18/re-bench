@@ -211,6 +211,10 @@ RUN printf 'int main(void){return 0;}\n' | aarch64-linux-gnu-gcc -static -x c - 
 # MCP client library (app/mcp_client.py).
 RUN /venv/bin/pip install --no-cache-dir mcp==2.4.0
 
+# Ubuntu's Python comes with an older pip that has known security holes. Here at the end, so the big layers above stay as they are.
+RUN for v in /venv /opt/firmware /opt/inventory /opt/flare/floss/env; do \
+      [ ! -x $v/bin/python ] || $v/bin/python -m pip install --no-cache-dir --upgrade 'pip>=26.3.1' || exit 1; done
+
 # /vm is where the socket of the virtual machine helper appears (vm/Dockerfile makes the same folder)
 RUN useradd -u 10001 -m app && mkdir -p /data /jobs /secrets && chown app:app /data /jobs /secrets && chmod 700 /secrets \
  && install -d -o 65534 -g 10001 -m 2750 /vm

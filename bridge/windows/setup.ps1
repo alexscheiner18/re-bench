@@ -1,8 +1,12 @@
 <#
 RE Bench hardware bridge on Windows 10/11.
 
-The bridge is Linux software, so this runs it inside WSL2 in its own small Debian called "rebench-bridge"
-(your other WSL distros are not touched). USB adapters are handed to it with usbipd-win: see rebench-usb.ps1.
+NOT TRIED ON A REAL WINDOWS PC YET, only checked for syntax errors.
+
+The bridge is Linux software, so this runs it inside WSL2 in its own small Debian called "rebench-bridge".
+The files in your other WSL distros are not touched. But WSL has to restart, and that ends everything that
+runs in it, Docker Desktop too: the script says what that would be and asks first.
+USB adapters are handed to the bridge with usbipd-win: see rebench-usb.ps1.
 
 Run in PowerShell AS ADMINISTRATOR, from anywhere:
     powershell -ExecutionPolicy Bypass -File <path>\bridge\windows\setup.ps1 -ServerAddress 192.168.1.10
@@ -25,6 +29,7 @@ $Distro = "rebench-bridge"
 $BridgeDir = Split-Path -Parent $PSScriptRoot
 
 function Step($t) { Write-Host "== $t" -ForegroundColor Cyan }
+function Distros { (& wsl.exe --list --quiet @args) -replace "`0", "" | ForEach-Object { $_.Trim() } | Where-Object { $_ } }
 
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
     [Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -37,7 +42,19 @@ if ($build -lt 22621) {
 
 Step "WSL"
 & wsl.exe --status *> $null
-if ($LASTEXITCODE -ne 0) {
+$haveWsl = $LASTEXITCODE -eq 0
+Write-Host "This script has not been tried on a real Windows PC yet, only checked for syntax errors." -ForegroundColor Yellow
+Write-Host "It sets up a small Debian in WSL, a firewall rule and a task that starts with Windows. For that, WSL has to restart."
+if ($haveWsl) {
+    $all = @(Distros)
+    $busy = @(Distros --running | Where-Object { $all -contains $_ -and $_ -ne $Distro })   # when nothing runs, WSL answers with a sentence
+    if ($busy) {
+        Write-Host "The restart ends everything that runs in: $($busy -join ', ')" -ForegroundColor Yellow
+        Write-Host "Save your work there first, and don't use WSL until this script is done."
+    }
+}
+if ((Read-Host "Go on? (y/n)") -ne "y") { throw "Stopped. Nothing was changed." }
+if (-not $haveWsl) {
     & wsl.exe --install --no-distribution
     Write-Host "WSL was just installed. Restart Windows, then run this script again." -ForegroundColor Yellow
     exit 0
@@ -45,11 +62,11 @@ if ($LASTEXITCODE -ne 0) {
 & wsl.exe --update *> $null
 
 Step "Debian for the bridge ($Distro)"
-$have = (& wsl.exe --list --quiet) -replace "`0", "" | ForEach-Object { $_.Trim() } | Where-Object { $_ }
+$have = @(Distros)
 if ($have -notcontains $Distro) {
     & wsl.exe --install --distribution Debian --name $Distro --no-launch
     if ($LASTEXITCODE -ne 0) { throw "Could not install Debian as '$Distro' (needs a recent WSL: run 'wsl --update')." }
-    $have = (& wsl.exe --list --quiet) -replace "`0", "" | ForEach-Object { $_.Trim() } | Where-Object { $_ }
+    $have = @(Distros)
     if ($have -notcontains $Distro) { throw "Debian was downloaded but not registered as '$Distro'. Run 'wsl --update' and try again." }
 }
 function InDistro([string]$cmd) {
