@@ -33,7 +33,7 @@ RUN curl -fsSL -o /tmp/ghidra.zip "$GHIDRA_URL" \
 # Ghidra can't decompile anything, the two programs that turn C++ names back, and the one that unpacks Apple's LZFSE. (Ghidra's Makefile takes every
 # processor but x86-64 for a 32-bit PC, hence the empty ARCH_TYPE.)
 FROM ghidra-amd64 AS ghidra-arm64
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends g++ make zlib1g-dev
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends g++ make bison flex zlib1g-dev
 RUN set -e; cp -r /opt/ghidra/Ghidra/Features/Decompiler/src/decompile /tmp/decompile; \
     make -C /tmp/decompile/cpp -j"$(nproc)" ghidra_opt ARCH_TYPE= LNK=-lz > /tmp/make.log 2>&1 || { tail -20 /tmp/make.log; exit 1; }; \
     install -Ds /tmp/decompile/cpp/ghidra_opt /opt/ghidra/Ghidra/Features/Decompiler/os/linux_arm_64/decompile; rm -rf /tmp/decompile; \
