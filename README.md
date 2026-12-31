@@ -66,8 +66,9 @@ them along.
 
 ## What you need
 
-- A Linux server with an x86-64 processor, systemd, Docker and its compose plugin. RE Bench was made and used
-  on Ubuntu Server 26.04.
+- A Linux server with an x86-64 or an ARM64 processor (for example an NVIDIA Spark), systemd, Docker and its compose plugin.
+  RE Bench was made and used on x86-64 with Ubuntu Server 26.04. Docker takes the right parts for your processor by itself.
+  On ARM64 two things are missing: running Windows programs, and building Android apps.
 - [Ollama](https://ollama.com), installed on the server itself, not in a container.
 - Memory for the model. The default, Qwen 4 35B, is a 36 GB file. It runs on a server with 48 GB of RAM and 12 GB of
   graphics memory, most of it on the processor, and writes about 30 tokens a second. [Smaller ones](#models) work too.

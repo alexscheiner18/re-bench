@@ -8,6 +8,7 @@ import hashlib
 import json
 import math
 import os
+import platform
 import re
 import resource
 import shlex
@@ -24,6 +25,7 @@ DATA = Path("/data/projects")
 STATE = Path(os.environ.get("REBENCH_STATE", "/jobs"))   # a locked project has its own (lockdown.py)
 GHIDRA_CACHE = STATE / "ghidra/cache"
 GHIDRA_HOME = Path("/opt/ghidra")
+HERE = "arm64" if platform.machine() in ("aarch64", "arm64") else "amd64"      # the processor of this computer
 GHIDRA_SCRIPTS = "/opt/rebench/ghidra_scripts"
 
 
@@ -2113,8 +2115,10 @@ def t_sigrok(pid, a, out, work):
 
 # ---------------------------------------------------------------- code execution (sandbox only)
 
+NATIVE = {"amd64": r"x86-64", "arm64": r"aarch64|arm64"}
+AMD64_LIBS = Path("/usr/x86_64-linux-gnu")      # on an ARM64 computer: what AMD64 programs need to start
 ARCH_QEMU = [
-    (r"aarch64|arm64", "qemu-aarch64"), (r"\bARM\b", "qemu-arm"),
+    (r"x86-64", "qemu-x86_64"), (r"aarch64|arm64", "qemu-aarch64"), (r"\bARM\b", "qemu-arm"),
     (r"MIPS.*MSB.*64|MIPS64.*MSB", "qemu-mips64"), (r"MIPS.*LSB.*64|MIPS64.*LSB", "qemu-mips64el"),
     (r"MIPS.*MSB", "qemu-mips"), (r"MIPS.*LSB", "qemu-mipsel"),
     (r"PowerPC.*64|64-bit PowerPC", "qemu-ppc64"), (r"PowerPC", "qemu-ppc"),
@@ -2124,12 +2128,19 @@ ARCH_QEMU = [
 
 
 def runner_for(ft: str) -> str | None:
-    if "x86-64" in ft:
+    if re.search(NATIVE[HERE], ft):
         return None  # native
     for rx, q in ARCH_QEMU:
         if re.search(rx, ft):
             return q
     raise ToolError(f"don't know how to run this file type: {ft}")
+
+
+def _sysroot(pid, a: dict, q: str | None) -> str | None:
+    """Where QEMU finds the libraries of the program: what the model gave, or for AMD64 programs on ARM64 the ones that are in the image"""
+    if a.get("sysroot"):
+        return str(resolve(pid, a["sysroot"]))
+    return str(AMD64_LIBS) if q == "qemu-x86_64" and AMD64_LIBS.is_dir() else None
 
 
 SCRIPT = "_script.py"       # what the model's code is called; its folder also holds the project's files
@@ -2593,7 +2604,7 @@ def t_app_gui(pid, a, out, work):
 
 
 WINE_PREFIX = STATE / "wine/prefix-v1"
-WINESERVER = "/usr/lib/x86_64-linux-gnu/wine/wineserver"
+WINESERVER = f"/usr/lib/{'aarch64' if HERE == 'arm64' else 'x86_64'}-linux-gnu/wine/wineserver"
 WINE_REGS = ("system.reg", "user.reg", "userdef.reg")
 
 
@@ -3002,6 +3013,8 @@ def t_run(pid, a, out, work):
     elif p.suffix.lower() == ".jar" or "Java archive" in ft:
         managed = "java"
     elif "PE32" in ft and "MS Windows" in ft:
+        if HERE == "arm64" and not re.search(NATIVE[HERE], ft, re.I):
+            raise ToolError("this computer has an ARM64 processor, where Wine can't run Windows programs made for PCs. Read the program instead: decompile, capa, floss, strings.")
         return _run_wine(pid, p, a, work)
     elif "WebAssembly" in ft:
         return _run_wasm(p, a, work)
@@ -3025,7 +3038,7 @@ def t_run(pid, a, out, work):
     args = [str(x) for x in (a.get("args") or [])]
     t = clamp(a.get("timeout"), 1, 120, 20)
     trace = bool(a.get("trace"))
-    sysroot = str(resolve(pid, a["sysroot"])) if a.get("sysroot") else None
+    sysroot = _sysroot(pid, a, q)
     if q:
         cmd = [q] + (["-L", sysroot] if sysroot else []) + (["-strace"] if trace else []) + [str(exe)] + args
     else:
@@ -3262,7 +3275,7 @@ def t_gdb(pid, a, out, work):
     (own / "input").write_text(a.get("stdin") or "")
     _around(proj(pid), p, work)
     t = clamp(a.get("timeout"), 1, 180, 60)
-    sysroot = str(resolve(pid, a["sysroot"])) if a.get("sysroot") and q else None
+    sysroot = _sysroot(pid, a, q) if q else None
     job = {"log": str(own / "log"), "steps": steps, "before": before, "seconds": t, "size": p.stat().st_size, "sysroot": sysroot,
            "typed": next((typed for _, how, typed in steps if how), steps[-1][2]),
            "live": any(how or "$" in c or not GDB_READS.match(c) for c, how, _ in steps),        # only looking at the file needs no running program
@@ -3997,7 +4010,8 @@ SELFTEST = {
     "find_crypto": [[_PY, "-c", "import struct"]],
     "r2": [[_PY, "-c", "import r2pipe; r=r2pipe.open('/bin/true',flags=['-2']); "
                         "assert 'ELF' in r.cmd('i'); r.quit()"]],
-    "decompile": [["test", "-x", "/opt/ghidra/support/analyzeHeadless"], ["java", "-version"]],
+    "decompile": [["test", "-x", "/opt/ghidra/support/analyzeHeadless"], ["java", "-version"],       # and does its compiled part start? With nothing to do it ends with 1
+                  ["sh", "-c", f"/opt/ghidra/Ghidra/Features/Decompiler/os/linux_{'arm' if HERE == 'arm64' else 'x86'}_64/decompile < /dev/null > /dev/null 2>&1; [ $? = 1 ] && echo decompiler ok"]],
     "decompile_managed": [["/opt/jadx/bin/jadx", "--version"], ["/opt/ilspy/ilspycmd", "--version"],
                           ["sh", "-c", "/opt/pycdc/pycdc 2>&1 | grep -q 'input file' && /opt/pycdc/pycdas 2>&1 | grep -q 'input file' && echo pycdc pycdas ok"],
                           ["wasm-decompile", "--version"], [_PY, "-c", "import jsbeautifier"]],
@@ -4042,6 +4056,9 @@ def _check(tool: str, cmds: list[list[str]]) -> dict:
         except FileNotFoundError:
             ok = False
             detail.append(f"{c[0]}: not installed")
+        except OSError as e:           # made for another processor, for example
+            ok = False
+            detail.append(f"{c[0]}: can't be started here ({e.strerror})")
         except subprocess.TimeoutExpired:
             ok = False
             detail.append(f"{c[0]}: timed out")

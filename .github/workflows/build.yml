@@ -1,0 +1,54 @@
+# Builds the image on a real AMD64 and a real ARM64 computer of GitHub, tries every tool in it, and runs the tests of the app.
+# Nothing is uploaded anywhere.
+name: Build and test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    name: ${{ matrix.cpu }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { cpu: AMD64, computer: ubuntu-24.04 }
+          - { cpu: ARM64, computer: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.computer }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash      # with pipefail, so a failure isn't lost behind tee
+    steps:
+      - uses: actions/checkout@v5
+      - name: Make room, the image takes about 11 GB
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache /usr/share/swift
+          docker system prune -af > /dev/null
+          df -h /
+      - name: Build the image
+        run: docker build --progress=plain -t rebench:latest . 2>&1 | tee /tmp/last.log
+      - name: Try every tool, with programs for both processors
+        run: >
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges:true --memory 6g --pids-limit 600
+          --tmpfs /data:mode=1777 --tmpfs /jobs:mode=1777,exec --tmpfs /tmp:mode=1777,exec
+          -v "$PWD/bench:/b:ro" rebench:latest python3 /b/test_processors.py 2>&1 | tee /tmp/last.log
+      - name: Run the tests of the app
+        run: TESTS_AT_ONCE=3 bash bench/all_tests.sh 2>&1 | tee /tmp/last.log
+      - name: The last lines of what failed
+        if: failure()
+        run: |
+          text=$(grep -vE '^ok |^#[0-9]+ [0-9.]+ (Get|Selecting|Preparing|Unpacking|Setting up)' /tmp/last.log | tail -n 45 | cut -c1-400); text=${text//'%'/'%25'}; text=${text//$'\n'/'%0A'}
+          echo "::error title=${{ matrix.cpu }}::$text"
+      - name: What is left of the disk
+        if: always()
+        run: df -h / && docker images

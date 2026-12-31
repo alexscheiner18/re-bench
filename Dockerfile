@@ -1,3 +1,6 @@
+# Builds on AMD64 (normal PCs and servers) and on ARM64 (for example an NVIDIA Spark). There is nothing to choose: Docker knows which one this
+# computer has (TARGETARCH) and takes the stages with that name.
+
 # .NET decompiler (ILSpy command line), built in its own stage so the SDK stays out of the image.
 FROM ubuntu:26.04 AS ilspy
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends dotnet-sdk-10.0 ca-certificates \
@@ -13,6 +16,72 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
  && cmake -S /src -B /b -DCMAKE_BUILD_TYPE=Release >/dev/null && make -C /b -j4 pycdc pycdas >/dev/null \
  && mkdir -p /opt/pycdc && cp /b/pycdc /b/pycdas /opt/pycdc/
 
+# What the downloads below need.
+FROM ubuntu:26.04 AS fetch
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl ca-certificates unzip
+
+# Ghidra headless decompiler, official NSA release, checksum-verified.
+FROM fetch AS ghidra-amd64
+ARG GHIDRA_URL=https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.2_build/ghidra_12.2_PUBLIC_20261016.zip
+ARG GHIDRA_SHA256=2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67
+RUN curl -fsSL -o /tmp/ghidra.zip "$GHIDRA_URL" \
+ && echo "$GHIDRA_SHA256  /tmp/ghidra.zip" | sha256sum -c - \
+ && unzip -q /tmp/ghidra.zip -d /opt && rm /tmp/ghidra.zip \
+ && mv /opt/ghidra_* /opt/ghidra \
+ && sed -i 's/^MAXMEM=.*/MAXMEM=3G/' /opt/ghidra/support/analyzeHeadless
+# The release has its compiled parts for AMD64 only, but also their source. For ARM64 they are compiled here: the decompiler itself, without which
+# Ghidra can't decompile anything, the two programs that turn C++ names back, and the one that unpacks Apple's LZFSE. (Ghidra's Makefile takes every
+# processor but x86-64 for a 32-bit PC, hence the empty ARCH_TYPE.)
+FROM ghidra-amd64 AS ghidra-arm64
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends g++ make zlib1g-dev
+RUN set -e; cp -r /opt/ghidra/Ghidra/Features/Decompiler/src/decompile /tmp/decompile; \
+    make -C /tmp/decompile/cpp -j"$(nproc)" ghidra_opt ARCH_TYPE= LNK=-lz > /tmp/make.log 2>&1 || { tail -20 /tmp/make.log; exit 1; }; \
+    install -Ds /tmp/decompile/cpp/ghidra_opt /opt/ghidra/Ghidra/Features/Decompiler/os/linux_arm_64/decompile; rm -rf /tmp/decompile; \
+    cd /opt/ghidra/GPL/DemanglerGnu; mkdir -p os/linux_arm_64; f="-O2 -s -w -std=gnu17 -DHAVE_STDLIB_H -DHAVE_STRING_H"; \
+    gcc $f -DMAIN_CPLUS_DEM -Isrc/demangler_gnu_v2_24/headers src/demangler_gnu_v2_24/c/*.c -o os/linux_arm_64/demangler_gnu_v2_24; \
+    gcc $f -Isrc/demangler_gnu_v2_41/headers src/demangler_gnu_v2_41/c/*.c -o os/linux_arm_64/demangler_gnu_v2_41; \
+    cd /opt/ghidra/Ghidra/Features/FileFormats; mkdir -p os/linux_arm_64; \
+    gcc -O2 -s -w -std=c99 -DLINUX -D_LINUX src/lzfse/c/*.c -o os/linux_arm_64/lzfse
+
+# Programs that Ubuntu doesn't have: Mandiant's capa (what a binary does), FLOSS (obfuscated/stack strings) and GoReSym (Go symbol recovery), and
+# UEFIExtract (UEFI firmware). For AMD64 all four are ready-made, checksum-verified.
+FROM fetch AS programs-amd64
+ARG CAPA_URL=https://github.com/mandiant/capa/releases/download/v10.0.0/capa-v10.0.0-linux.zip
+ARG CAPA_SHA256=96cb5115f495024a478b0e9f9f77f9027058155589235fbd4c50e7382055fcca
+ARG FLOSS_URL=https://github.com/mandiant/flare-floss/releases/download/v3.2.0/floss-v3.2.0-linux.zip
+ARG FLOSS_SHA256=c449366960b688769b6510662cd6db6a3bf9edada4e8a8878056becd324df52c
+ARG GORESYM_URL=https://github.com/mandiant/GoReSym/releases/download/v3.4.1/GoReSym-linux.zip
+ARG GORESYM_SHA256=a557124857f95a589f8ce3525119c2d18c7c7fc7c4225c92ff94e3effb38748d
+RUN set -e; mkdir -p /opt/flare; for t in "capa $CAPA_URL $CAPA_SHA256" "floss $FLOSS_URL $FLOSS_SHA256" "goresym $GORESYM_URL $GORESYM_SHA256"; do \
+      set -- $t; curl -fsSL -o /tmp/$1.zip "$2"; echo "$3  /tmp/$1.zip" | sha256sum -c -; \
+      mkdir -p /opt/flare/$1; unzip -q /tmp/$1.zip -d /opt/flare/$1; rm /tmp/$1.zip; done; \
+    chmod -R a+rX /opt/flare; find /opt/flare -type f \( -name capa -o -name floss -o -name GoReSym \) -exec chmod 755 {} + ; \
+    ls -R /opt/flare | head -20
+ARG UEFIEXTRACT_URL=https://github.com/LongSoft/UEFITool/releases/download/A78/UEFIExtract_NE_A78_x64_linux.zip
+ARG UEFIEXTRACT_SHA256=c77cdfbffd5654e639da24af1500de061d2d5f6807736ea4407e65d136a874b6
+RUN curl -fsSL -o /tmp/ue.zip "$UEFIEXTRACT_URL" && echo "$UEFIEXTRACT_SHA256  /tmp/ue.zip" | sha256sum -c - \
+ && mkdir -p /opt/uefi && unzip -q /tmp/ue.zip -d /opt/uefi && rm /tmp/ue.zip && mv /opt/uefi/uefiextract /opt/uefi/UEFIExtract && chmod 755 /opt/uefi/UEFIExtract
+# For ARM64 only capa is. GoReSym and UEFIExtract are compiled from the source of the same versions (v3.4.1 and A78, pinned commits), and FLOSS
+# runs with Python.
+FROM fetch AS programs-arm64
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends g++ make cmake golang-go python3-venv python3-dev
+ARG CAPA_URL=https://github.com/mandiant/capa/releases/download/v10.0.0/capa-v10.0.0-linux-arm64.zip
+ARG CAPA_SHA256=1da5512f75220c79e2f9f59609673af7329828f91b1d020ada60b859221d9793
+RUN set -e; curl -fsSL -o /tmp/capa.zip "$CAPA_URL"; echo "$CAPA_SHA256  /tmp/capa.zip" | sha256sum -c -; \
+    mkdir -p /opt/flare/capa; unzip -q /tmp/capa.zip -d /opt/flare/capa; rm /tmp/capa.zip; chmod 755 /opt/flare/capa /opt/flare/capa/capa; /opt/flare/capa/capa --version
+ARG GORESYM_COMMIT=722897e0a80da0a06c00c5e40591a253a551f04e
+RUN set -e; mkdir -p /tmp/g /opt/flare/goresym; curl -fsSL "https://github.com/mandiant/GoReSym/archive/$GORESYM_COMMIT.tar.gz" | tar xz -C /tmp/g --strip-components=1; \
+    cd /tmp/g; CGO_ENABLED=0 go build -trimpath -ldflags '-s -w' -o /opt/flare/goresym/GoReSym .; /opt/flare/goresym/GoReSym -about
+ARG UEFITOOL_COMMIT=d69caea4cae06ef8e468f24717af288a1111923a
+RUN set -e; mkdir -p /tmp/u /opt/uefi; curl -fsSL "https://github.com/LongSoft/UEFITool/archive/$UEFITOOL_COMMIT.tar.gz" | tar xz -C /tmp/u --strip-components=1; \
+    { cmake -S /tmp/u/UEFIExtract -B /tmp/u/b -DCMAKE_BUILD_TYPE=Release && make -C /tmp/u/b -j"$(nproc)"; } > /tmp/make.log 2>&1 || { tail -20 /tmp/make.log; exit 1; }; \
+    install -s /tmp/u/b/uefiextract /opt/uefi/UEFIExtract; /opt/uefi/UEFIExtract --version
+RUN python3 -m venv /opt/flare/floss/env && /opt/flare/floss/env/bin/pip install --no-cache-dir flare-floss==3.2.0 \
+ && ln -s env/bin/floss /opt/flare/floss/floss && /opt/flare/floss/floss --version
+
+# From here on it is the image itself, with the right ones of those.
+FROM ghidra-${TARGETARCH} AS ghidra
+FROM programs-${TARGETARCH} AS programs
 FROM ubuntu:26.04
 
 # One image, two containers: "rebench" (web UI + agent, has network to reach Ollama)
@@ -35,14 +104,9 @@ RUN apt-get update \
       qemu-user gdb-multiarch strace \
  && rm -rf /var/lib/apt/lists/*
 
-# Ghidra headless decompiler, official NSA release, checksum-verified.
-ARG GHIDRA_URL=https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.2_build/ghidra_12.2_PUBLIC_20261016.zip
-ARG GHIDRA_SHA256=2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67
-RUN curl -fsSL -o /tmp/ghidra.zip "$GHIDRA_URL" \
- && echo "$GHIDRA_SHA256  /tmp/ghidra.zip" | sha256sum -c - \
- && unzip -q /tmp/ghidra.zip -d /opt && rm /tmp/ghidra.zip \
- && mv /opt/ghidra_* /opt/ghidra \
- && sed -i 's/^MAXMEM=.*/MAXMEM=3G/' /opt/ghidra/support/analyzeHeadless
+COPY --from=ghidra /opt/ghidra /opt/ghidra
+COPY --from=programs /opt/flare /opt/flare
+COPY --from=programs /opt/uefi /opt/uefi
 
 # Java/Android decompiler (jadx), checksum-verified.
 ARG JADX_URL=https://github.com/skylot/jadx/releases/download/v1.5.7/jadx-1.5.7.zip
@@ -52,23 +116,12 @@ RUN curl -fsSL -o /tmp/jadx.zip "$JADX_URL" \
  && unzip -q /tmp/jadx.zip -d /opt/jadx && rm /tmp/jadx.zip && chmod +x /opt/jadx/bin/jadx
 COPY --from=ilspy --chmod=755 /opt/ilspy /opt/ilspy
 
-# Mandiant FLARE tools, standalone Linux builds, checksum-verified:
-# capa (what a binary does), FLOSS (obfuscated/stack strings), GoReSym (Go symbol recovery).
-ARG CAPA_URL=https://github.com/mandiant/capa/releases/download/v10.0.0/capa-v10.0.0-linux.zip
-ARG CAPA_SHA256=96cb5115f495024a478b0e9f9f77f9027058155589235fbd4c50e7382055fcca
-ARG FLOSS_URL=https://github.com/mandiant/flare-floss/releases/download/v3.2.0/floss-v3.2.0-linux.zip
-ARG FLOSS_SHA256=c449366960b688769b6510662cd6db6a3bf9edada4e8a8878056becd324df52c
-ARG GORESYM_URL=https://github.com/mandiant/GoReSym/releases/download/v3.4.1/GoReSym-linux.zip
-ARG GORESYM_SHA256=a557124857f95a589f8ce3525119c2d18c7c7fc7c4225c92ff94e3effb38748d
-RUN set -e; mkdir -p /opt/flare; for t in "capa $CAPA_URL $CAPA_SHA256" "floss $FLOSS_URL $FLOSS_SHA256" "goresym $GORESYM_URL $GORESYM_SHA256"; do \
-      set -- $t; curl -fsSL -o /tmp/$1.zip "$2"; echo "$3  /tmp/$1.zip" | sha256sum -c -; \
-      mkdir -p /opt/flare/$1; unzip -q /tmp/$1.zip -d /opt/flare/$1; rm /tmp/$1.zip; done; \
-    chmod -R a+rX /opt/flare; find /opt/flare -type f \( -name capa -o -name floss -o -name GoReSym \) -exec chmod 755 {} + ; \
-    ls -R /opt/flare | head -20
-# Detect It Easy (compiler / packer / protector / format signatures), CLI used via diec.
-ARG DIE_URL=https://github.com/horsicq/DIE-engine/releases/download/4.0.0/die_4.0.0_noble_amd64.deb
-ARG DIE_SHA256=4cd107f2269c5ddcd3327272a279c5c9d7e726ff194a2d4c5fe46f9f90427480
-RUN set -e; curl -fsSL -o /tmp/die.deb "$DIE_URL"; echo "$DIE_SHA256  /tmp/die.deb" | sha256sum -c -; \
+# Detect It Easy (compiler / packer / protector / format signatures), CLI used via diec. The package for this computer's processor.
+ARG DIE_RELEASE=https://github.com/horsicq/DIE-engine/releases/download/4.0.0/die_4.0.0_noble
+ARG DIE_SHA256_AMD64=4cd107f2269c5ddcd3327272a279c5c9d7e726ff194a2d4c5fe46f9f90427480
+ARG DIE_SHA256_ARM64=8a048d4a8605ceeeb7ba5fc3464643b039faab53c66726b6c9ce4bb78b21a8b2
+RUN set -e; cpu=$(dpkg --print-architecture); case $cpu in amd64) sum=$DIE_SHA256_AMD64 ;; arm64) sum=$DIE_SHA256_ARM64 ;; esac; \
+    curl -fsSL -o /tmp/die.deb "${DIE_RELEASE}_$cpu.deb"; echo "$sum  /tmp/die.deb" | sha256sum -c -; \
     apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends /tmp/die.deb; \
     rm -rf /tmp/die.deb /var/lib/apt/lists/*; diec --version
 # WebAssembly toolkit (wasm-decompile, wasm2wat, wasm-objdump) and the Python bytecode decompiler.
@@ -95,6 +148,7 @@ ARG ANDROID_BT_SHA1=936a0d6bd5ae3e2118a7567dddbc95ff67ed46e9
 ARG ANDROID_PF_URL=https://dl.google.com/android/repository/platform-36_r02.zip
 ARG ANDROID_PF_SHA1=2c1a80dd4d9f7d0e6dd336ec603d9b5c55a6f576
 RUN if [ "$ANDROID_SDK" = yes ]; then set -e; \
+      [ "$(dpkg --print-architecture)" = amd64 ] || { echo "Google makes its Android build tools for Linux on AMD64 only. Build without ANDROID_SDK=yes." >&2; exit 1; }; \
       mkdir -p /opt/android-sdk/build-tools /opt/android-sdk/platforms /tmp/asdk; \
       curl -fsSL -o /tmp/asdk/bt.zip "$ANDROID_BT_URL" && echo "$ANDROID_BT_SHA1  /tmp/asdk/bt.zip" | sha1sum -c -; \
       curl -fsSL -o /tmp/asdk/pf.zip "$ANDROID_PF_URL" && echo "$ANDROID_PF_SHA1  /tmp/asdk/pf.zip" | sha1sum -c -; \
@@ -103,10 +157,6 @@ RUN if [ "$ANDROID_SDK" = yes ]; then set -e; \
       rm -rf /tmp/asdk; chmod -R a+rX /opt/android-sdk; \
     fi
 COPY --chmod=755 app/bin/apkbuild /opt/rebench/bin/apkbuild
-ARG UEFIEXTRACT_URL=https://github.com/LongSoft/UEFITool/releases/download/A78/UEFIExtract_NE_A78_x64_linux.zip
-ARG UEFIEXTRACT_SHA256=c77cdfbffd5654e639da24af1500de061d2d5f6807736ea4407e65d136a874b6
-RUN curl -fsSL -o /tmp/ue.zip "$UEFIEXTRACT_URL" && echo "$UEFIEXTRACT_SHA256  /tmp/ue.zip" | sha256sum -c - \
- && mkdir -p /opt/uefi && unzip -q /tmp/ue.zip -d /opt/uefi && rm /tmp/ue.zip && mv /opt/uefi/uefiextract /opt/uefi/UEFIExtract && chmod 755 /opt/uefi/UEFIExtract
 # CMSIS-SVD register maps for common microcontrollers (cmsis-svd-data, pinned commit), xz-compressed.
 ARG SVD_COMMIT=c65f8551e57c770344d229dcaa0bf838fa29aff4
 ARG SVD_FILES="STMicro/STM32F030 STMicro/STM32F042x STMicro/STM32F072x STMicro/STM32F103xx STMicro/STM32F20x STMicro/STM32F303 STMicro/STM32F401 STMicro/STM32F407 STMicro/STM32F411 STMicro/STM32F7x6 STMicro/STM32F765 STMicro/STM32G071 STMicro/STM32G0B1 STMicro/STM32H743x STMicro/STM32L0x3 STMicro/STM32L4x1 STMicro/STM32L4x6 Nordic/nrf51 Nordic/nrf52 Nordic/nrf52840 Nordic/nrf9160 Nordic/nrf5340_application RaspberryPi/rp2040 Espressif/esp32 Espressif/esp32c3 Espressif/esp32s3 Espressif-Community/esp8266 Atmel/ATSAMD21G18A Atmel/ATSAM3X8E Atmel/ATSAME51J19A Freescale/MK20D7 Freescale/MKL25Z4 NXP/LPC176x5x_v0.2 NXP/MIMXRT1062 GigaDevice/GD32VF103 SiFive-Community/e310x TexasInstruments/TM4C123GH6PM TexasInstruments/MSP432P401R"
@@ -138,6 +188,9 @@ RUN apt-get update \
       qemu-system-arm qemu-system-mips qemu-system-x86 seabios \
       android-sdk-libsparse-utils e2fsprogs unar lziprecover libhyperscan-dev \
       liblzo2-dev zlib1g-dev libmagic1t64 libarchive-dev gpg \
+      # on ARM64 also the libraries of AMD64 programs, so QEMU can run those
+      $([ "$(dpkg --print-architecture)" = amd64 ] || echo libc6-amd64-cross libstdc++6-amd64-cross) \
+ && { [ ! -d /usr/x86_64-linux-gnu ] || [ -e /usr/x86_64-linux-gnu/lib64 ] || ln -s lib /usr/x86_64-linux-gnu/lib64; } \
  && rm -rf /var/lib/apt/lists/*
 RUN /venv/bin/pip install --no-cache-dir numpy==2.5.5 scipy==1.18.1 Pillow==13.0.0 scapy==2.8.0 cantools==46.0.0 \
  && /venv/bin/python -I -c "import numpy, scipy.signal, PIL.Image, scapy.all, cantools"

@@ -1,3 +1,9 @@
+# The tests and the benchmark
+
+`bench/all_tests.sh` runs the tests of the app, each in a throwaway container. `bench/test_processors.py` tries every tool in a
+finished image for real, with programs for x86-64 and ARM64. GitHub runs both for every change, on a computer of each kind
+(`.github/workflows/build.yml`).
+
 # The benchmark
 
 24 tasks with known answers. All programs, firmware images and recordings are made from source in `src/`, just for this. The

@@ -87,7 +87,7 @@ along, so you don't have to install them one by one. A job starts with the tools
 | Tool | What it does | Runs |
 |---|---|---|
 | `python` | Runs Python scripts it writes | Python with the libraries below, GCC, also for ARM64, Volatility 3, cve-bin-tool |
-| `run` | Runs a program, sealed off | Linux directly, QEMU (ARM, MIPS, PowerPC, RISC-V, and whole systems), Wine (Windows), .NET, Java, Node.js (WebAssembly), strace |
+| `run` | Runs a program, sealed off | Linux directly, QEMU (ARM, MIPS, PowerPC, RISC-V, and whole systems), Wine (Windows, not on ARM64 computers), .NET, Java, Node.js (WebAssembly), strace |
 | `write_file` | Makes a file for you | RE Bench |
 | `edit_file` | Changes part of a file | RE Bench |
 | `manage_file` | Deletes, renames and copies files | RE Bench |
