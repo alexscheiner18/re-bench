@@ -28,7 +28,7 @@ async function renderProject(pid, runId, tab) {
   let talking = tab === "talk" || ((!tab || tab === "plan") && !runId && said.rows.length > 0 && !(p.runs[0] && p.runs[0].created > p.talked));
   const tk = talkOf(pid, p.model, said, { picked: () => ask.mark(), read: () => (phone.matches ? toTab("plan") : openSide("plan")), head: (id) => { const r = p.runs.find((x) => x.id === id); return r && r.head; }, talk: () => { toTab("talk"); ask.focus(); }, work: () => toTab("main"), jobs: () => p.runs.length + (p.versions || []).length > 0,
     started: (id) => { const to = `#/p/${pid}/r/${id}`; if (location.hash === to) route(); else location.hash = to; },
-    changed: (fresh) => { if (fresh && !phone.matches) { picked = null; if (sideShut()) sideShut(false); sideTab = "plan"; } drawMain(); drawSide(); } });
+    changed: (fresh) => { if (fresh && !phone.matches) { leave(); if (sideShut()) sideShut(false); sideTab = "plan"; } drawMain(); drawSide(); } });
   const story = async (rid) => { const s = stories.get(rid); return s && !active(s.run) ? s : getStory(rid); };      // one from while it still worked is out of date
 
   // ---------------------------------------------------------------- top line
@@ -82,7 +82,7 @@ async function renderProject(pid, runId, tab) {
   }
   function answer(r) {
     const cites = r.cites.filter((id) => p.refs[id]), stop = r.stopped, kept = p.findings.filter((f) => f.run_id === r.id).length;
-    if (stop) return [el("h2", { class: "headline", text: stop.text }), kept ? el("p", { class: "soft", text: `${plural(kept, "finding")} it already had ${kept === 1 ? "is" : "are"} kept.` }) : null,
+    if (stop) return [el("h2", { class: "headline", text: stop.text }), stop.tip && el("p", { class: "soft", text: stop.tip }), kept ? el("p", { class: "soft", text: `${plural(kept, "finding")} it already had ${kept === 1 ? "is" : "are"} kept.` }) : null,
       r.error && r.status === "failed" ? el("details", { class: "det" }, el("summary", {}, ic("chev", "s"), "What the server said"), el("pre", { class: "exact", text: r.error })) : null];
     const rest = r.rest && r.rest.trim();
     return [r.head ? headline(r.head) : null, cites.length ? el("p", { class: "cites" }, "Shown by ", cites.map((id) => chip(id, r.id))) : null,
@@ -176,6 +176,7 @@ async function renderProject(pid, runId, tab) {
       time.textContent = queued ? "" : clock(total);
       const b = bench && bench.busy.find((x) => x.run_id !== r.id);
       say.textContent = queued ? (b ? `${b.project} is being worked on right now` : "It starts in a moment") : words || (s && s.now) || "Getting ready";
+      liveSay.textContent = say.textContent;
       const n = s ? s.steps.length : 0;
       sub.textContent = queued ? (live.detail && !/^0 /.test(live.detail) ? live.detail.replace(/(\d+) run\(s\) ahead/, (_, k) => plural(+k, "run") + " ahead of this one") : "")
         : s && s.call ? `${far && far.rounds ? `Round ${far.round} of ${far.rounds}, step` : "Step"} ${n + 1}, ${took(Date.now() / 1000 - s.call.since)} so far` : farText(far, n);
@@ -189,7 +190,8 @@ async function renderProject(pid, runId, tab) {
       if (sv && words) sv.say(words);
     }
     function draw() {
-      const a = s && s.asks[0], waiting = runs().filter((x) => x.status === "queued" && x.id !== r.id);
+      const a = s && s.asks[0], waiting = runs().filter((x) => x.status === "queued" && x.id !== r.id), sheet = $("dialog.sheet");
+      if (a && watch && sheet) sheet.close();       // on a phone the question is underneath
       if (s && s.usual && !sc) { sc = scale(s.usual); fill(scaleBox, sc.node); }
       scaleBox.hidden = r.status === "queued";
       if (a ? !asked || asked.id !== a.id : asked || !node.firstChild) { asked = a ? Object.assign(askCard(a, true), { id: a.id }) : null; fill(node, asked ? asked.node : card, hint); }
@@ -204,7 +206,7 @@ async function renderProject(pid, runId, tab) {
     const clockT = setInterval(words_, 1000);
     const end = () => { over = true; clearInterval(clockT); clearTimeout(timer); if (es) es.close(); };
     cleanup.push(end);
-    const finish = () => { end(); stories.delete(r.id); refresh(); setTimeout(() => { if (alive) refresh(); }, 5000); };   // a rebuild queues its second run just after
+    const finish = () => { end(); stories.delete(r.id); drawLive(true); refresh(); setTimeout(() => { if (alive) refresh(); }, 5000); };   // a rebuild queues its second run just after
     const reload = async () => {
       timer = null;
       try { s = await getStory(r.id); } catch { return; }
@@ -212,6 +214,7 @@ async function renderProject(pid, runId, tab) {
       Object.assign(r, { status: s.run.status, started: s.run.started, ctx_used: s.run.ctx_used });
       if (!active(r)) return finish();
       if (sv) sv.set(s);
+      stepped(s);
       draw();
     };
     (async () => {
@@ -429,17 +432,20 @@ async function renderProject(pid, runId, tab) {
   const wanted = { talk: "talk", plan: tk.s.plan ? "plan" : "talk", findings: "finds", files: "files", hardware: "hw", app: "prev", versions: "main", chat: "main" }[tab];
   const versions_ = (p.versions || []).length;
   let sideTab = sideTabs[wanted] ? wanted : talking && tk.s.plan ? "plan" : app ? (talking && !versions_ ? "files" : "prev") : !p.runs.length && p.files.length ? "files" : "finds", picked = null, hwOn = false, plugged = false, vmLook = null;
+  let watch = false, shownRun = null, ahead = null;       // the step on show moves along with its job; whose step it is; what to do when that job did another one
+  const reading = (e) => { if (watch && picked && !e.target.closest(".watch, .stepnav, .backb")) { watch = false; drawLive(); } };       // while you read a step, it stays
+  const hands = { onwheel: reading, ontouchmove: reading, onpointerdown: reading, onkeydown: reading };
   let phoneTab = wanted && (wanted === "main" || wanted === "talk" || sideTabs[wanted]) ? wanted : talking ? "talk" : app && versions_ && !working() && !tk.card() ? "prev" : "main";
   const phead = el("div", { class: "phead" }), pbody = el("div", { class: "pbody" }), ptabs = el("div", { class: "ptabs" });
   const panel = el("aside", { class: "panel", "aria-label": app ? "Preview and files" : "Findings, files and hardware" }, phead, pbody), cols = el("div", { class: "cols" + (app ? " appc" : "") });
-  const bodies = Object.fromEntries(Object.keys(sideTabs).map((k) => [k, k === "plan" ? tk.planNode : el("div", { class: k === "prev" ? "prevbox" : "" })])), stepBox = el("div");
+  const bodies = Object.fromEntries(Object.keys(sideTabs).map((k) => [k, k === "plan" ? tk.planNode : el("div", { class: k === "prev" ? "prevbox" : "" })])), stepBox = el("div", hands);
   const count = (k) => (k === "finds" ? p.findings.length : 0);
 
   function drawTabs() {
     const names = Object.entries(sideTabs).filter(([k]) => (k !== "hw" || hwOn) && (k !== "plan" || tk.s.plan)), t = (k, text, on, go) => el("button", { type: "button", class: "ptab" + (on ? " on" : ""), "aria-pressed": String(on), onclick: go }, text, count(k) ? el("span", { class: "n", text: count(k) }) : null);
     fill(phead, names.map(([k, text]) => t(k, text, sideTab === k && !picked, () => openSide(k))), el("span", { class: "grow" }),
       app && p.platform === "web" && sideTab === "prev" && (p.versions || []).length ? el("a", { class: "btn small quiet", href: `${at}/app/index.html?v=${p.versions[0].n}`, target: "_blank", rel: "noopener noreferrer", title: "Open in its own tab", "aria-label": "Open in its own tab" }, ic("ext", "s"), el("span", { class: "wide", text: "Open in its own tab" })) : null,
-      !app && btn("Hide", () => { sideShut(true); picked = null; drawSide(); }, { cls: "small quiet" }));
+      !app && btn("Hide", () => { sideShut(true); leave(); drawSide(); }, { cls: "small quiet" }));
     const w = working(), main = app ? "Versions" : w && current() && current().id === w.id ? "Now" : "Answer", mainTab = t("main", main, phoneTab === "main", () => toTab("main"));
     const talked = tk.s.rows.length > 0 || talking, bare = talked && !p.runs.length && !(p.versions || []).length;       // so far you only talked: nothing to see in some tabs
     const one = (k) => names.some((x) => x[0] === k) && t(k, k === "prev" && p.platform === "web" ? "App" : sideTabs[k], phoneTab === k, () => toTab(k)), rest = (k) => (!bare || phoneTab === k) && one(k);
@@ -458,7 +464,7 @@ async function renderProject(pid, runId, tab) {
   const setHash = () => { const r = current(), t = { finds: "findings", files: "files", hw: "hardware", prev: "app", talk: "talk", plan: "plan" }[phoneTab]; history.replaceState(null, "", `#/p/${pid}${!app && !talking && runId && r ? "/r/" + r.id : ""}${t ? "/" + t : ""}`); here.hash = location.hash; };
   function toTab(k) {
     const was = talking, mid = k === "main" || k === "talk";
-    phoneTab = k; picked = null;
+    phoneTab = k; leave();
     if (mid) talking = k === "talk"; else sideTab = k;
     if (mid || phone.matches) setHash();
     load(sideTab);
@@ -466,7 +472,7 @@ async function renderProject(pid, runId, tab) {
     drawSide();
     if (talking && k === "talk") tk.toLast();
   }
-  function openSide(k) { if (sideShut()) sideShut(false); picked = null; sideTab = k; if (phone.matches) phoneTab = k; load(k); drawSide(); }
+  function openSide(k) { if (sideShut()) sideShut(false); leave(); sideTab = k; if (phone.matches) phoneTab = k; load(k); drawSide(); }
   function load(k) { if (k === "files" && !files.list) drawFiles(); if (k === "prev") drawPreview(); }
 
   // ---- findings
@@ -494,8 +500,9 @@ async function renderProject(pid, runId, tab) {
     openSide("finds");
     const f = document.getElementById("finding-" + id);
     if (!f) return;
-    f.scrollIntoView({ block: "nearest" }); f.classList.remove("hit"); void f.offsetWidth; f.classList.add("hit");
+    f.scrollIntoView({ block: "nearest" }); flash(f);
   }
+  const flash = (n) => { n.classList.remove("hit"); void n.offsetWidth; n.classList.add("hit"); };
 
   // ---- one step
   const LONG = { code: "The script it ran", content: "What it wrote", old: "The text it replaced", new: "The new text", script: "The script it ran", commands: "The commands it gave" };
@@ -517,19 +524,52 @@ async function renderProject(pid, runId, tab) {
     if (from < lines.length) pre.append(el("span", { class: "ln", text: lines.slice(from).join("\n") }));
     return pre;
   }
-  async function showStep(id) {
-    const small = phone.matches;
-    picked = id;
-    if (!small) { if (sideShut()) sideShut(false); fill(stepBox, el("p", { class: "soft", text: "Loading…" })); }
+  function leave() { picked = null; watch = false; ahead = null; }
+  /* While its job works, the step on show can move along: always the newest one, with what it ran and what came back. */
+  const liveSay = el("span"), liveBox = el("div", { class: "watch", hidden: true });       // the line on top of the step
+  function drawLive(over) {
+    const w = working(), on = !over && w && w.status === "running" && w.id === shownRun;
+    liveBox.hidden = !on && !(over && watch);
+    fill(liveBox, over ? "It’s finished. This was its last step." : watch
+      ? [el("span", { class: "pad on" }), el("span", { class: "grow" }, el("b", { text: "Live: " }), liveSay), link("Stay here", () => { watch = false; drawLive(); })]
+      : [el("span", { class: "grow", text: "The job is still working." }), link("Follow it live", () => watchIt())]);
+    if (over) watch = false;
+  }
+  function stepped(st) {
+    const last = st.steps[st.steps.length - 1];
+    if (watch) { if (last && last.id !== picked) showStep(last.id, true); } else if (ahead && st.run.id === shownRun) ahead(st);
+  }
+  async function watchIt() {
+    const w = working();
+    let st = null;
+    try { st = w && await getStory(w.id); } catch (e) { return toast(e.message); }
+    if (!alive) return;
+    if (!st || !active(st.run)) return toast("It has just finished.");
+    const q = st.asks[0] && $(".ask-ok", col), last = st.steps[st.steps.length - 1];
+    if (q) { q.scrollIntoView({ block: "center" }); return flash(q); }
+    if (!last) { watch = true; return toast("It hasn’t done anything yet. Its first step shows up here by itself."); }
+    await showStep(last.id, true);
+    flash(liveBox);
+  }
+  async function showStep(id, along = false) {
+    const small = phone.matches, first = !picked;
+    picked = id; watch = along; ahead = null;
+    if (!small) { if (sideShut()) sideShut(false); if (!along || first) fill(stepBox, el("p", { class: "soft", text: "Loading…" })); }
     drawSide();
     let s, st;
-    try { s = await api("GET", `/api/steps/${id}`); st = await story(s.run_id).catch(() => null); } catch (e) { toast(e.message); picked = null; return drawSide(); }
+    try { s = await api("GET", `/api/steps/${id}`); st = await story(s.run_id).catch(() => null); } catch (e) { toast(e.message); leave(); return drawSide(); }
     if (!alive || picked !== id) return;
-    const list = st ? st.steps : [], i = list.findIndex((x) => x.id === id), me = list[i], cur = working() || current();
-    const go = (x) => (x ? () => showStep(x.id) : null), nav = el("div", { class: "stepnav" }, btn("Previous step", go(list[i - 1]), { cls: "small", disabled: !list[i - 1] }), btn("Next step", go(list[i + 1]), { cls: "small", disabled: !list[i + 1] }));
+    const me = st && st.steps.find((x) => x.id === id), cur = working() || current(), count = el("span"), nav = el("div", { class: "stepnav" });
+    shownRun = s.run_id;
+    ahead = (now_) => {       // again after every step its job does, so "Next step" works as soon as there is one
+      const all = now_ ? now_.steps : [], i = all.findIndex((x) => x.id === id), to = (text, x) => btn(text, x && (() => showStep(x.id)), { cls: "small", disabled: !x });
+      count.textContent = i < 0 ? "" : `Step ${all[i].n} of ${all.length}. `;
+      if (!nav.firstChild || (all[i + 1] && nav.lastChild.disabled)) fill(nav, to("Previous step", all[i - 1]), to("Next step", all[i + 1]));
+    };
+    ahead(st); drawLive();
     const backs = s.marks.map((m) => link(m.title, () => showFinding(m.finding))), pre = output(s);
-    const node = [!small && btn(app ? `Back to ${sideTabs[sideTab].toLowerCase()}` : sideTab === "finds" ? "All findings" : `Back to ${sideTabs[sideTab].toLowerCase()}`, () => { picked = null; drawSide(); }, { cls: "small quiet backb", icon: "back" }),
-      el("h2", { class: "h2", text: me ? me.say : s.say }), el("p", { class: "soft" }, me ? `Step ${me.n} of ${list.length}. ` : "", "Used ", el("span", { class: "mono", text: s.tool }), s.ms != null ? ` for ${s.ms < 950 ? (s.ms / 1000).toFixed(1) + " s" : took(s.ms / 1000)}.` : ".", !app && cur && s.run_id !== cur.id && p.runs.length > 1 ? " From another question." : ""),
+    const node = [!small && btn(app ? `Back to ${sideTabs[sideTab].toLowerCase()}` : sideTab === "finds" ? "All findings" : `Back to ${sideTabs[sideTab].toLowerCase()}`, () => { leave(); drawSide(); }, { cls: "small quiet backb", icon: "back" }), liveBox,
+      el("h2", { class: "h2", text: me ? me.say : s.say }), el("p", { class: "soft" }, count, "Used ", el("span", { class: "mono", text: s.tool }), s.ms != null ? ` for ${s.ms < 950 ? (s.ms / 1000).toFixed(1) + " s" : took(s.ms / 1000)}.` : ".", !app && cur && s.run_id !== cur.id && p.runs.length > 1 ? " From another question." : ""),
       pre, s.more ? el("p", { class: "fine", text: "This is only the first part of a very long output." }) : null,
       s.images.map((x) => el("img", { class: "shot", loading: "lazy", alt: "Screenshot from this step", src: `${at}/image?path=${encodeURIComponent(x)}` })),
       el("div", { class: "under" }, btn("Copy output", () => copy(s.text), { cls: "small quiet", icon: "copy" }), el("a", { class: "btn small quiet", href: `/api/steps/${id}/full`, download: `step-${me ? me.n : id}.txt` }, ic("down", "s"), "Download it")),
@@ -537,7 +577,7 @@ async function renderProject(pid, runId, tab) {
       s.thinking || s.wrote ? el("details", { class: "det" }, el("summary", {}, ic("chev", "s"), "What it was thinking"), s.wrote && el("p", { class: "think", text: s.wrote }), s.thinking && el("p", { class: "think", text: s.thinking })) : null, nav];
     if (small) {
       let d = $("dialog.sheet");
-      if (!d) { d = openDialog("sheet", "Step", el("div", { class: "grab" }, el("span"), closeX()), el("div", { class: "pbody" })); d.onDone = () => { picked = null; drawSide(); }; }
+      if (!d) { d = openDialog("sheet", "Step", el("div", { class: "grab" }, el("span"), closeX()), el("div", { class: "pbody", ...hands })); d.onDone = () => { leave(); drawSide(); }; }
       $(".grab span", d).textContent = me ? `Step ${me.n}` : "Step"; fill($(".pbody", d), node); $(".pbody", d).scrollTop = 0;
     } else { fill(stepBox, node); pbody.scrollTop = 0; }
     const mark = $(".hl", pre);
@@ -612,8 +652,15 @@ async function renderProject(pid, runId, tab) {
     name.addEventListener("input", () => { save.hidden = !name.value.trim() || name.value.trim() === p.name; });
     const model = el("select", { class: "sel", "aria-label": "Model" }), ctx = el("select", { class: "sel", "aria-label": "How much it can keep in mind" }), gpu = el("input", { class: "find", type: "number", min: 0, max: 999, placeholder: "automatic", "aria-label": "Model layers on the graphics cards", value: p.num_gpu ?? "" });
     const patch = (body) => api("PATCH", at, body).then((np) => { Object.assign(p, { model: np.model, num_ctx: np.num_ctx, num_gpu: np.num_gpu }); toast("Saved. It counts from the next question."); }, (e) => toast(e.message));
-    model.onchange = () => patch({ model: model.value }); ctx.onchange = () => patch({ num_ctx: +ctx.value }); gpu.onchange = () => patch({ num_gpu: gpu.value.trim() === "" ? -1 : +gpu.value });
-    models().then((m) => { fill(model, m.models.map((x) => el("option", { value: x.name, text: `${pretty(x.name)} (${x.name}, ${gb(x.size)})` }))); model.value = p.model; fill(ctx, m.ctx_choices.map((c) => el("option", { value: c, text: kctx(c) + (c === m.default_ctx ? ", works best" : "") }))); ctx.value = p.num_ctx; },
+    const keeps = el("small"), layers = el("div", { class: "setrow stack" }, el("b", { text: "Model layers on the graphics cards" }), el("small", { text: "Leave this empty unless you’re tuning speed." }), gpu);
+    const drawKeeps = (m) => {       // the other engine was started with a size of its own, and places the model by itself
+      const x = m.models.find((y) => y.name === model.value), other = model.value.startsWith("@");
+      layers.hidden = other;
+      keeps.textContent = !other ? "Up to 128K the model is equally fast. 256K only helps very long jobs, and it then writes about half as fast."
+        : x && x.ctx ? `${capital(x.engine)} was started with ${kctx(x.ctx)}. That’s the most it can use.` : "How much it can use was set where its engine was started.";
+    };
+    model.onchange = () => { patch({ model: model.value }); models().then(drawKeeps, () => {}); }; ctx.onchange = () => patch({ num_ctx: +ctx.value }); gpu.onchange = () => patch({ num_gpu: gpu.value.trim() === "" ? -1 : +gpu.value });
+    models().then((m) => { fill(model, modelMenu(m.models, p.model)); model.value = p.model; drawKeeps(m); fill(ctx, m.ctx_choices.map((c) => el("option", { value: c, text: kctx(c) + (c === m.default_ctx ? ", works best" : "") }))); ctx.value = p.num_ctx; },
       (e) => { fill(model, el("option", { text: e.message })); model.disabled = ctx.disabled = true; });
     const mcp = el("div"), hwRow = el("div");
     const drawMcp = (m) => fill(mcp, m.servers.map((s) => setrow(s.name, !s.enabled ? "Turned off in Setup." : s.error ? "It isn’t working right now." : s.on ? `${plural(s.on, "extra tool")}. What it sends there leaves RE Bench.` : "No tools ticked yet, see Setup.",
@@ -625,8 +672,7 @@ async function renderProject(pid, runId, tab) {
         el("label", {}, el("b", { text: "Name" })), el("div", { class: "nameline" }, name, save), link("Name it for me", () => { const o = options(); if (!o.length) return toast("Add a file or ask something first, then it can pick a name."); name.value = o[0]; name.dispatchEvent(new Event("input")); })),
       setrow("Use the web", "It looks things up. Your files are never uploaded.", sw(p.web_enabled !== 0, "Use the web", async (v) => { await api("PUT", `${at}/web`, { enabled: v }); p.web_enabled = v ? 1 : 0; })),
       setrow("Lock down the sandbox", "For files you don’t trust. Tools see only this project, and some run slower.", sw(p.sandbox_locked, "Lock down the sandbox", async (v) => { p.sandbox_locked = (await api("PUT", `${at}/lockdown`, { enabled: v })).enabled ? 1 : 0; drawTop(); })),
-      hwRow, mcp, el("div", { class: "setrow stack" }, el("b", { text: "Model" }), model), el("div", { class: "setrow stack" }, el("b", { text: "How much it can keep in mind" }), el("small", { text: "More only helps very long jobs, and takes more memory." }), ctx),
-      el("div", { class: "setrow stack" }, el("b", { text: "Model layers on the graphics cards" }), el("small", { text: "Leave this empty unless you’re tuning speed." }), gpu),
+      hwRow, mcp, el("div", { class: "setrow stack" }, el("b", { text: "Model" }), model), el("div", { class: "setrow stack" }, el("b", { text: "How much it can keep in mind" }), keeps, ctx), layers,
       el("div", { class: "setrow wrap" }, !app && el("a", { class: "btn small", href: `${at}/report.md`, text: "Export report" }), p.made && el("a", { class: "btn small", href: `${at}/app.zip`, text: app ? "Download the app" : "Download what it made" }),
         btn(app ? "Delete app" : "Delete project", async () => { d.close(); if (working()) return toast("It’s working right now. Stop it first."); await trashProjects([p], () => { if (location.hash === "#/projects") route(); else if (location.hash.split("/")[2] === String(pid)) location.hash = "#/projects"; }); }, { cls: "small danger" }))));
   }
@@ -650,6 +696,8 @@ async function renderProject(pid, runId, tab) {
     if (again) { again = false; refresh(); }
   }
   const seen = () => api("POST", `${at}/seen`).catch(() => {});
+  // the job is on this page already: then the button in the details window follows it
+  onShow = (b) => (b.project_id !== pid || (phone.matches && phoneTab !== (b.talk ? "talk" : "main")) ? null : b.talk ? (talking ? false : null) : here.rid === b.run_id ? watchIt : null);
   let vmWas = null, ranWas = null;       // what the machine is doing for this project: when that changes, the page does too
   onBench = (h) => {
     if (vmLook) vmLook();
@@ -658,7 +706,7 @@ async function renderProject(pid, runId, tab) {
     vmWas = vm; ranWas = ran;
     if (other || turn || mine !== p.runs.some((r) => r.status === "running")) refresh();
   };
-  const esc = (e) => { if (e.key === "Escape" && picked && !$("dialog[open]")) { picked = null; drawSide(); } };
+  const esc = (e) => { if (e.key === "Escape" && picked && !$("dialog[open]")) { leave(); drawSide(); } };
   addEventListener("keydown", esc);
   const resized = () => { const d = $("dialog.sheet"); if (d) d.close(); drawSide(); };
   phone.addEventListener("change", resized);

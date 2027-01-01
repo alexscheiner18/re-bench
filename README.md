@@ -15,7 +15,7 @@ Ghidra, radare2, binwalk and some fifty other tools. Every finding cites the too
 - **Plan it first, if you like.** Say what you have in mind in a few words; the model asks what it needs to know and writes
   the prompt for the job with you. [More](docs/plan-it.md)
 - **Use real devices.** A small program on a spare laptop gives it serial consoles, flash chips, logic analyzers and drives.
-  Reading is free, every change asks you first. [More](docs/hardware-bridge.md)
+  You can give each a name. Reading is free, every change asks you first. [More](docs/hardware-bridge.md)
 - **Use a virtual machine.** It installs, clicks and types in a machine of your server. The state from before is saved, and
   you decide whether to go back to it. [More](docs/virtual-machines.md)
 - **Let it remember.** After a job it writes down what it learned, and looks it up the next time. [More](docs/memory.md)
@@ -69,7 +69,8 @@ them along.
 - A Linux server with an x86-64 or an ARM64 processor (for example an NVIDIA Spark), systemd, Docker and its compose plugin.
   RE Bench was made and used on x86-64 with Ubuntu Server 26.04. Docker takes the right parts for your processor by itself.
   On ARM64 two things are missing: running Windows programs, and building Android apps.
-- [Ollama](https://ollama.com), installed on the server itself, not in a container.
+- [Ollama](https://ollama.com), installed on the server itself, not in a container. Or [another engine](docs/engines.md):
+  llama.cpp, Strata, Basalt.
 - Memory for the model. The default, Qwen 4 35B, is a 36 GB file. It runs on a server with 48 GB of RAM and 12 GB of
   graphics memory, most of it on the processor, and writes about 30 tokens a second. [Smaller ones](#models) work too.
 - About 60 GB of free disk: the model, 10 GB for the tools, and room to build and work.
@@ -148,6 +149,33 @@ You pick the model per project. Only one is loaded at a time.
 
 Others from Ollama can be picked too, as long as they can call tools. Nobody has tried how well they do.
 
+### Ollama or Strata? You choose
+
+RE Bench comes with Ollama. [Strata](https://github.com/Niko1221/Strata) is another program that runs models, and much faster when the model is bigger than
+your graphics card. It needs an NVIDIA card (RTX 20 or newer) for this script:
+
+| You want | Do this |
+|---|---|
+| Ollama | nothing, it's the default |
+| both, and pick per project | `./host/strata.py setup`, then `docker compose up -d` |
+| only Strata, without Ollama | `./host/strata.py setup --only`, then `docker compose up -d` |
+
+It takes the model Ollama already has, or a `.gguf` file if you never had Ollama. **llama.cpp**, **Basalt** and other programs with OpenAI's chat interface work
+too: put their address into `ENGINE_URL` in `.env`.
+
+Measured with an NVIDIA card of the RTX 20 series with 8 GB, where most of the model doesn't fit on the card, and the same 4-bit file for both:
+
+| | Ollama | Strata |
+|---|---|---|
+| Writes | 31 to 34 tokens a second | 77 to 105 |
+| Reads a long conversation | 321 | 1,286 |
+| Keeps 256K in mind instead of 128K | about half as fast | as fast as before |
+| Predicts the next word of a neutral text | the same | the same |
+
+Open WebUI and other programs can use the models on Strata through RE Bench, at `http://YOUR-SERVER:8095/v1`.
+
+How that was measured, what to look out for, and how to connect the others: [another engine](docs/engines.md).
+
 ## How good is it?
 
 `bench/` has 24 tasks with known answers that the model never gets to see: 17 to take apart, 7 to build. Qwen 4 has solved all
@@ -160,6 +188,7 @@ inputs: on its own the model got 4 right on the first try. The same tasks as pro
 ## More
 
 - [How it works](docs/how-it-works.md), with a map of the code
+- [Another engine than Ollama](docs/engines.md): llama.cpp, Strata, Basalt
 - [All the tools](docs/tools.md), and how to add your own
 - [The uncensored model](docs/uncensored-model.md)
 - [What was built and what it taught us](docs/history.md): measurements that may help if you build something like this

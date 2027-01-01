@@ -11,6 +11,8 @@ part() {
   name=$(echo "$*" | tr -c 'a-z_\n' '-' | cut -c1-40); start=$(date +%s); file=$1; shift
   [ -f "$HERE/bench/$file.py" ] || { echo "$file: not in this version"; return; }
   app=(); [ "$SOURCE" = here ] && app=(-v "$HERE/app:/app:ro")
+  [ -d "$HERE/bridge" ] && app+=(-v "$HERE/bridge:/bridge:ro")       # not in the image: it runs on the computer with the hardware
+  [ -f "$HERE/host/strata.py" ] && app+=(-v "$HERE/host:/host:ro")
   box=rebench-test-$(basename "$OUT")-$name
   timeout 600 docker run --rm --name "$box" --network none --cap-drop ALL --security-opt no-new-privileges:true --memory 2g --cpus 2 --pids-limit 400 \
     --tmpfs /data:mode=1777 --tmpfs /jobs:mode=1777,exec --tmpfs /tmp:mode=1777,exec,size=600m -e HOME=/jobs -e PYTHONPATH=/app \
@@ -35,8 +37,12 @@ test_vm screen
 test_creator pages servers
 test_creator files calls own agent js talk
 test_progress
+test_pace
+test_engine
+test_strata_setup
 test_selfcheck
 test_hardware
+test_bridge
 test_story
 test_talk
 test_registry

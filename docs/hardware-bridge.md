@@ -8,6 +8,18 @@ Each bridge has a short name in RE Bench (Hardware page). Devices are named `<br
 `laptop/serial:ttyUSB0` or `desk/spi:ch341a_spi`, so a project ticks exactly which machine's adapter the
 model may use. A bridge that's switched off just shows as offline; the others keep working.
 
+## Giving devices a name
+
+A device comes with the name its maker gave it. For a phone or board that runs Linux that is something like
+`Linux 6.12.0 with fe980000.usb CDC Composite Gadget`. On the **Hardware** page, **Give it a name** lets you call
+it what you want. You then see that name on Home, in projects and in the questions that need your OK. The model gets
+it too, next to the device's id, so you can write "use the Linux phone".
+
+A name belongs to one device on one computer. It stays when you unplug the device, rename the computer, or start a
+new kernel on a device that runs Linux. A project's tick is stricter: it is for the exact device. The kernel's
+version is part of the id of a device that runs Linux, so after a new version, tick it again in the project.
+Check: `bench/test_hardware.py`.
+
 ## How it stays safe
 
 - **No shell.** The bridge (`bridge/rebench_bridge.py`) accepts only 17 named operations, each with checked
@@ -51,6 +63,20 @@ model may use. A bridge that's switched off just shows as offline; the others ke
 
 Results land in the project under `hardware/` and the normal tools analyse them (disk, binwalk, sigrok,
 decompile...).
+
+## Typing on a console
+
+- **Enter is pressed for the model.** It types a command, RE Bench adds Enter, and the question you approve shows both. Keys
+  like Ctrl+C, raw bytes and arrow keys go out as they are, and the model can ask for text without Enter.
+- **The answer ends when the prompt is back,** not after the whole time the model allowed. A command that works for a long time
+  without a word is waited for. When several lines are typed at once, all of them have to be answered.
+- **Only the typed text came back?** Then the step says so, and the model reads what it means: something is still running there, and
+  what is typed waits in line. From the second time on it waits 20 seconds at most.
+
+Ending the wait early needs version 1.2 of the bridge. An older one works too, but always waits the whole time; click the computer on the
+Hardware page to see whether it is older.
+
+Checks: `bench/test_bridge.py` (a real shell behind a pretend cable) and `bench/test_hardware.py`.
 
 ## Setting up a Linux computer (a laptop, a Raspberry Pi 5)
 

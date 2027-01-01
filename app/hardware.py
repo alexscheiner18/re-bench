@@ -8,6 +8,7 @@ project under hardware/."""
 import base64
 import hashlib
 import json
+import re
 import shutil
 import time
 from pathlib import Path
@@ -37,6 +38,7 @@ OPS = {
     "apk_install": ("write", "android", "install an APK on the phone (file=out/dist/app.apk), launch it "
                     "(package=<name>), report crash logs and a screenshot"),
 }
+BRIDGE = "1.2"            # the newest version of bridge/rebench_bridge.py
 WAIT_READ = 15 * 60       # a tool call waits this long for a job, then hands back a job id
 APPROVAL_TIMEOUT = 30 * 60
 MAX_WRITE_FILE = 64 << 20
@@ -110,6 +112,8 @@ def save_bridge(name: str, url: str, token: str | None, new_name: str | None = N
             for r in db.q("SELECT project_id, device FROM hw_allowed WHERE device LIKE ?", name + "/%"):
                 db.ex("UPDATE OR IGNORE hw_allowed SET device=? WHERE project_id=? AND device=?",
                       new_name + r["device"][len(name):], r["project_id"], r["device"])
+            for r in db.q("SELECT device FROM hw_names WHERE device LIKE ?", name + "/%"):  # and the names you gave
+                db.ex("UPDATE OR REPLACE hw_names SET device=? WHERE device=?", new_name + r["device"][len(name):], r["device"])
     _save_bridges(bl)
 
 
@@ -166,8 +170,10 @@ def status_all(timeout=8) -> list[dict]:
         out = {"name": b["name"], "url": b["url"], "token_set": bool(b.get("token"))}
         try:
             out["health"] = bridge(b["name"], "GET", "/health", timeout=timeout)
+            number = lambda v: [int(x) for x in re.findall(r"\d+", str(v))]
+            out["old"] = number(out["health"].get("version")) < number(BRIDGE)
             devs = bridge(b["name"], "GET", "/devices", timeout=timeout)["devices"]
-            out["devices"] = [{**d, "id": f"{b['name']}/{d['id']}", "bridge": b["name"]} for d in devs]
+            out["devices"] = _named([{**d, "id": f"{b['name']}/{d['id']}", "bridge": b["name"]} for d in devs])
         except HwError as e:
             out["error"] = str(e)
         return out
@@ -179,10 +185,48 @@ def status_all(timeout=8) -> list[dict]:
         return list(ex.map(one_bridge, bl))
 
 
+# ---------------------------------------------------------------- names the user gives devices
+
+def _name_key(full: str) -> str:
+    """What a name hangs on: the device's id. A phone or board that runs Linux has its kernel's version in there, which
+    changes with every update, so that part doesn't count."""
+    return re.sub(r"(?<=/serial:usb-Linux_).+?(?=_with_)", "", full)
+
+
+def name_of(full: str) -> str:
+    """What the user calls this device, or ""."""
+    r = db.one("SELECT name FROM hw_names WHERE device=?", _name_key(full))
+    return r["name"] if r else ""
+
+
+def _named(devices: list[dict]) -> list[dict]:
+    names = {r["device"]: r["name"] for r in db.q("SELECT device, name FROM hw_names")}
+    return [{**d, "name": names.get(_name_key(d["id"]), "")} for d in devices]
+
+
+def set_name(full: str, name: str) -> str:
+    """Save it, for every page and for the model. An empty name takes it away. -> the name as it was saved."""
+    computer = full.split("/", 1)[0]
+    if computer not in {b["name"] for b in bridges()}:
+        raise HwError(f"There is no computer called {computer[:40]} here any more. Close this and look again.")
+    name = " ".join("".join(c if c.isprintable() else " " for c in name).split())[:40].strip()
+    if name:
+        db.ex("INSERT INTO hw_names(device,name) VALUES(?,?) ON CONFLICT(device) DO UPDATE SET name=excluded.name",
+              _name_key(full), name)
+    else:
+        db.ex("DELETE FROM hw_names WHERE device=?", _name_key(full))
+    return name
+
+
+def called(label: str, name: str) -> str:
+    """A device for the model: its own label, and the user's name for it if there is one."""
+    return f'{label}, which the user calls "{name}"' if name else label
+
+
 # ---------------------------------------------------------------- per-project device permissions
 
 def allowed(pid: int) -> list[dict]:
-    return db.q("SELECT device AS id, label, kind FROM hw_allowed WHERE project_id=? ORDER BY kind, device", pid)
+    return _named(db.q("SELECT device AS id, label, kind FROM hw_allowed WHERE project_id=? ORDER BY kind, device", pid))
 
 
 def set_allowed(pid: int, devices: list[dict]):
@@ -328,7 +372,7 @@ def _preview(p: Path) -> str:
     if n == "smart.json":
         return _smart_summary(b)
     if n.endswith((".txt", ".json")) or n.startswith(("serial", "transcript")):
-        t = b.decode("utf-8", "replace")
+        t = ANSI.sub(b"", b).decode("utf-8", "replace")     # a console's colours; the file keeps them
         if n.endswith(".bin"):
             t = "".join(c if c.isprintable() or c in "\n\t" else ("" if c == "\r" else ".") for c in t)
         return t[:1500] + ("\n[...]" if len(t) > 1500 else "")
@@ -438,6 +482,67 @@ def _params(args: dict) -> dict:
     return {k: args[k] for k in PARAM_KEYS if args.get(k) not in (None, "")}
 
 
+# ---------------------------------------------------------------- typing into a console
+
+ANSI = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][0-9A-Za-z]|\x1b[=>78cM]")
+LINE_KEYS = b"\t\r\n\x03\x04\x15\x1a\x1c"     # Tab, Enter, Ctrl+C, D, U, Z and \: keys somebody uses while typing commands
+ONLY_ECHO: dict[str, tuple[int, float]] = {}    # device -> how many lines in a row came back as nothing but themselves, and since when
+
+
+def _keys(data: str) -> bytes:
+    """What the bridge types for it: \\r, \\x03 and so on are the keys they stand for."""
+    try:
+        return data.encode("utf-8").decode("unicode_escape").encode("latin-1")
+    except (UnicodeDecodeError, UnicodeEncodeError):
+        return data.encode("utf-8")
+
+
+def with_enter(data: str, enter: bool | None = None) -> str:
+    """The text with Enter behind it, unless it has one. The model can't be relied on for that: it may mean the line break at the end as Enter,
+    and Ollama takes the last line break off every value. Then all commands stand behind each other on one line and none of them runs.
+    Not after a key like Ctrl+C, not after raw bytes or arrow keys, and not with enter=False."""
+    raw = _keys(data)
+    if enter is False or not raw or raw.endswith((b"\r", b"\n")):
+        return data
+    if not enter:
+        try:
+            odd = any(ord(c) < 32 and ord(c) not in LINE_KEYS or ord(c) == 127 for c in raw.decode("utf-8"))
+        except UnicodeDecodeError:
+            odd = True
+        if odd or raw[-1] < 32 or not raw.strip(b" "):
+            return data
+    return data + ("\n" if b"\n" in raw and b"\r" not in raw else "\r")
+
+
+def _console(pid: int, device: str, st: dict, text: str) -> str:
+    """Says so when a console gave back nothing but what was typed. Otherwise it looks like an answer, and the model waits and types on."""
+    p = db.project_dir(pid) / "hardware" / f"{st['op']}-{st['id']}" / "transcript.bin"
+    if not p.is_file():
+        return text
+    sent, _, got = p.read_bytes().partition(b"\n--- received ---\n")
+    sent = sent.partition(b"--- sent ---\n")[2]
+    plain = lambda b: re.sub(rb"\^[@-_?]|[\x00-\x20\x7f]", b"", ANSI.sub(b"", b))
+    if not plain(sent).startswith(plain(got)):      # something else came back
+        ONLY_ECHO.pop(device, None)
+        return text
+    if not got:
+        note = "NOTHING CAME BACK, not even the typed text. The console is off or not connected, or baud rate or wiring are wrong."
+    elif b"\x03" in sent and not plain(sent):
+        note = ("CTRL+C BROUGHT NO PROMPT BACK. What is running there ignores it, or the console hangs. If nothing else helps either, say so in your "
+                "answer: the user can restart the device.")
+    elif not sent.endswith((b"\r", b"\n")):
+        note = "ONLY THE TYPED TEXT CAME BACK. It was typed without Enter: it stands on the command line and has not run."
+    else:
+        n, since = ONLY_ECHO.get(device, (0, time.time()))
+        ONLY_ECHO[device] = (n + 1, since)
+        note = ("ONLY THE TYPED TEXT CAME BACK, no output and no prompt. So this command, or one before it, is still running or hangs." if not n else
+                f"AGAIN ONLY THE TYPED TEXT CAME BACK, {n + 1} times in a row now. Nothing typed in the last {max(1, round((time.time() - since) / 60))} min has run.")
+        note += (" What is typed now waits in line, and all of it runs later. To wait until it is done, listen with serial_capture. \\x03 (Ctrl+C) ends "
+                 "what is running and throws away what waits in line.")
+    first, _, rest = text.partition("\n")
+    return f"{first}\n{note}\n{rest}"
+
+
 # ---------------------------------------------------------------- the model's tools
 
 def t_hw_devices(pid, run_id, **_):
@@ -459,9 +564,9 @@ def t_hw_devices(pid, run_id, **_):
     for d in al:
         x = live.get(d["id"])
         if not x:
-            L.append(f"- {d['id']}: NOT CONNECTED right now ({d['label']})")
+            L.append(f"- {d['id']}: NOT CONNECTED right now ({called(d['label'], d['name'])})")
             continue
-        L.append(f"- {d['id']}: {x['label']}" + (f"  [protected: {x.get('why_protected')}]" if x.get("protected") else ""))
+        L.append(f"- {d['id']}: {called(x['label'], x['name'])}" + (f"  [protected: {x.get('why_protected')}]" if x.get("protected") else ""))
         for op in x["ops"]:
             r = OPS.get(op, ("?", "", ""))
             L.append(f"    {op} ({'hw_read' if r[0] == 'read' else 'hw_write, asks the user'}): {r[2]}")
@@ -480,10 +585,12 @@ def t_hw_read(pid, run_id, device, op, **args):
         raise _tool_error(e)
 
 
-def t_hw_write(pid, run_id, device, op, reason="", file="", **args):
+def t_hw_write(pid, run_id, device, op, reason="", file="", enter=None, **args):
     try:
         risk, full, b, d = _check(pid, device, op, {"caution", "write"})
         params = _params(args)
+        if op == "serial_send" and params.get("data"):
+            params["data"] = with_enter(params["data"], enter)      # before the question, so what you approve is what is typed
         data, finfo = None, ""
         if op in ("spi_flash_write", "swd_program", "apk_install"):
             if not file:
@@ -503,7 +610,8 @@ def t_hw_write(pid, run_id, device, op, reason="", file="", **args):
             body["data_b64"] = base64.b64encode(data).decode()
         st = bridge(b, "POST", "/jobs", body, timeout=120)
         _audit(pid, run_id, op, full, params, f"{b}/{st['id']}", "started (approved)", reason[:300])
-        return _wait(pid, run_id, b, st, WAIT_READ)
+        out = _wait(pid, run_id, b, st, WAIT_READ)
+        return _console(pid, full, st, out) if op == "serial_send" else out
     except HwError as e:
         raise _tool_error(e)
 
@@ -528,7 +636,8 @@ def _tool_error(e):
 
 
 SCHEMA_PARAMS = {
-    "baud": {"type": "integer"}, "seconds": {"type": "integer"}, "seconds_each": {"type": "integer"},
+    "baud": {"type": "integer"}, "seconds_each": {"type": "integer"},
+    "seconds": {"type": "integer", "description": "how long to record. serial_send: the longest wait for the answer (default 5)"},
     "samplerate": {"type": "string", "description": "e.g. 1m, 24m"}, "samples": {"type": "integer"},
     "channels": {"type": "string", "description": "e.g. D0,D1"},
     "trigger": {"type": "string", "description": "e.g. D0=f"},

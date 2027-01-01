@@ -87,9 +87,9 @@ def _facts(pid: int) -> list[str]:
                  "What it does there stays, and a program it leaves running goes on after the job.")
     else:
         L.append("The job has no virtual machine.")
-    dev = db.q("SELECT label FROM hw_allowed WHERE project_id=?", pid)
+    dev = db.q("SELECT device, label FROM hw_allowed WHERE project_id=?", pid)
     if dev:
-        L.append("Real hardware the job may use: " + ", ".join(str(d["label"]) for d in dev) + ".")
+        L.append("Real hardware the job may use: " + ", ".join(hardware.called(str(d["label"]), hardware.name_of(d["device"])) for d in dev) + ".")
     L.append(f"Looking things up on the web is {'on' if web.enabled(pid) else 'off'}, for you and for the job.")
     files = db.q("SELECT name, size FROM files WHERE project_id=? ORDER BY id LIMIT 30", pid)
     L.append("Files from the user: " + ("; ".join(f"{f['name']} ({f['size']:,} bytes)" for f in files) + ". Look into them before you ask about them." if files else "none."))
@@ -343,8 +343,8 @@ async def reply(run: dict):
     agent.NUM_GPU[rid] = run.get("num_gpu")
     agent.live(rid, phase="starting", detail="", num_ctx=num_ctx, ctx_used=0, started=t0, talk=True)
     try:
-        agent.PACE[rid] = await agent.pace(model)
-        await agent.ensure_loaded(rid, model, num_ctx)
+        agent.PACE[rid] = await agent.pace(model, num_ctx)
+        num_ctx = await agent.ensure_loaded(rid, model, num_ctx) or num_ctx
         there = bool(db.one("SELECT id FROM files WHERE project_id=? LIMIT 1", pid) or creator.versions(pid))
         may = (LOOK if there else ()) + (("recall",) if memory.enabled() else ()) + (WEB if web.enabled(pid) else ())
         look = [s for s in tools.schemas(rid) if s["function"]["name"] in may]

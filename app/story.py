@@ -403,12 +403,21 @@ PHASES = {"starting": "Getting ready", "loading model": "Loading the model", "qu
           "waiting for your approval": "Waiting for your OK", "saving notes for next time": "Saving notes for next time"}
 
 
+def _waits(tool: str, args) -> str:
+    """A console can take its time: without this a step that waits for it looks as if it hangs."""
+    a = _dict(args)
+    if tool != "hw_write" or a.get("op") != "serial_send" or not str(a.get("seconds") or "").isdigit():
+        return ""
+    n = int(a["seconds"])
+    return "" if n < 10 else f", then waiting up to {n // 60} minute{'' if n == 60 else 's'} for its answer" if n % 60 == 0 else f", then waiting up to {n} seconds for its answer"
+
+
 def now(phase: str | None, call: dict | None, any_steps: bool) -> str:
     """One line for "what is it doing right now". call: the tool call in progress ({"tool", "args"})."""
     if phase == "running tool" and call:
         if call["tool"] == "record_finding":
             return "Writing down a finding"
-        return doing(call["tool"], call["args"])
+        return doing(call["tool"], call["args"]) + _waits(call["tool"], call["args"])
     if phase == "thinking":
         return "Thinking about what came back" if any_steps else "Thinking about where to start"
     return PHASES.get(phase or "", "Working")
@@ -455,6 +464,9 @@ def line(tool: str, text: str | None, ok: bool = True) -> str:
         if best:
             return cut(best[5:], 180)
     if tool in ("hw_read", "hw_write") and rows and re.match(r"\w+ on \S+:", rows[0]):
+        odd = re.match(r"((AGAIN )?ONLY THE TYPED TEXT|NOTHING CAME|CTRL\+C BROUGHT)[^.]*", rows[1] if len(rows) > 1 else "")
+        if odd:         # said in capitals to the model
+            return cut(_cap(odd[0].lower()).replace("Ctrl+c", "Ctrl+C"), 180)
         return cut(rows[0].split(": ", 1)[-1], 180)
     if tool == "strings" and len(rows) > 1 and "matching string" in rows[0]:
         return cut(rows[1] if re.match(r"[0-9a-f]+\s", rows[1]) else rows[0].split(" (")[0], 180)
@@ -592,17 +604,24 @@ def stopped(status: str, error: str | None) -> dict | None:
     m = re.search(r"reached the (\d+)-turn limit", e)
     if m:
         return {"text": f"It used all {m[1]} turns before it had an answer.", "again": True}
-    if "not enough free RAM" in e:
-        return {"text": "There wasn’t enough free memory to load the model.", "again": True}
+    m = re.search(r"not enough free RAM .*?needs ~([\d.]+ GB).*?only ([\d.]+ GB) available\.\s*(.*)", e, re.S)
+    if m:
+        return {"text": f"The model needs {m[1]} of free memory, and {m[2]} were free.", "tip": m[3].replace("'", "’"), "again": True}
     if "server restarted" in e:
         return {"text": "The server restarted in the middle of this one.", "again": True}
     if "stopped without an answer" in e:
         return {"text": "The model stopped without giving an answer.", "again": True}
     if "gave up after" in e:
         return {"text": "The model’s replies came out garbled several times in a row.", "again": True}
+    m = re.match(r"engine: (.*)", e, re.S)
+    if m:       # it says itself what is wrong (app/engine.py)
+        return {"text": m[1][:1].upper() + m[1][1:].rstrip(".").replace("'", "’") + ".", "again": True}
     m = re.search(r"model '([^']+)' is not installed in Ollama", e)
     if m:
         return {"text": f"This model isn’t installed yet. On the server, run: ollama pull {m[1]}", "again": True}
+    m = re.search(r"model '([^']+)' needs Ollama", e)
+    if m:
+        return {"text": f"This project is set to {m[1]}, and that model isn’t here any more. Pick another one in the project’s settings.", "again": True}
     if "lost connection to Ollama" in e or "Ollama" in e:
         return {"text": "The model server had a problem.", "again": True}
     return {"text": "This one failed.", "again": False}
@@ -816,8 +835,9 @@ def device(label: str, full_id: str) -> str:
     return cut(label.split(";")[0], 80)
 
 
-def ask(a: dict) -> dict:
-    """An approval in plain words. "exact" is the full text the run saved, always shown on request."""
+def ask(a: dict, name: str = "") -> dict:
+    """An approval in plain words. "exact" is the full text the run saved, always shown on request. name: what the user
+    calls the device."""
     try:
         params = json.loads(a.get("params") or "{}")
     except ValueError:
@@ -847,7 +867,7 @@ def ask(a: dict) -> dict:
         out["facts"] = [x for x in out["facts"] if x]
         out["can_net"] = params.get("net") == "off"
         return out
-    label = device(re.sub(r"\s+\(\S+\)$", "", get("Device:")) or a["device"], a["device"])
+    label = name or device(re.sub(r"\s+\(\S+\)$", "", get("Device:")) or a["device"], a["device"])
     if a["op"] == "serial_send":
         out["keys"] = typed(params.get("data"))
         only_key = len(out["keys"]) == 1 and "key" in out["keys"][0]

@@ -35,7 +35,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "1.1"
+VERSION = "1.2"
 CFG_PATH = Path(os.environ.get("REBENCH_BRIDGE_CONFIG", "/etc/rebench-bridge/config.json"))
 CFG = json.loads(CFG_PATH.read_text())
 TOKEN = CFG["token"]
@@ -482,6 +482,71 @@ def _read_for(s, seconds, job) -> bytes:
     return bytes(buf)
 
 
+# A console is ready for the next command when it stands at its prompt: "root@phone:~# ", "/ $ ", "=> ", ">>> ", "Router#", "login: ". Nearly all
+# end with a space. That tells them from a progress bar "#####" that stops for a moment.
+ANSI = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][0-9A-Za-z]|\x1b[=>78cM]")
+PROMPT = re.compile(rb"(?:[#$>] |^[\w.@/~()-]{1,40}[#>]|(?i:login|username|password|passphrase[^\r\n]{0,60}): )$")
+MORE = re.compile(rb"(?:^|[\r\n])((?:> )+)")          # "> " at the start of a line: the shell wants the next line of a longer command
+KERNEL = re.compile(rb"\[ *\d+\.\d{3,6}\] [^\r\n]*[\r\n]*")     # a kernel message can come right behind the prompt and hide it
+QUIET, UNSURE, GIVE_UP = 1.0, 5.0, 20.0      # seconds, see _answer
+CONSOLES: dict[str, dict] = {}               # port -> lines typed that gave no prompt yet, and whether only their echo came back
+
+
+def _plain(b: bytes) -> bytes:
+    """Without colours, line ends and keys: to compare what came back with what was typed"""
+    return re.sub(rb"\^[@-_?]|[\x00-\x20\x7f]", b"", ANSI.sub(b"", b))
+
+
+def _prompts(data: bytes, raw: bytes) -> int:
+    """How many prompts came back, 0 when the console isn't standing at one now"""
+    clean = re.sub(rb"[\x00-\x08\x0e-\x1f\x7f]", b"", KERNEL.sub(b"", ANSI.sub(b"", data[-200_000:])))
+    tail = re.split(rb"[\r\n]", clean)[-1]
+    if not PROMPT.search(tail):
+        return 0
+    more = sum(len(x) for x in MORE.findall(clean)) // 2 - sum(len(x) for x in MORE.findall(raw)) // 2
+    own = re.sub(rb"^(?:> )+", b"", tail)
+    if not own:
+        return max(1, more)
+    name = re.match(rb"[\w.-]+(?:@[\w.-]+)?", own)       # "root@phone:~# " is "root@phone:/tmp# " after a cd
+    like = re.escape(name[0]) + rb"[^\r\n]{0,80}?" + re.escape(own[-2:]) if name and len(name[0]) > 2 and len(own) > len(name[0]) + 1 else re.escape(own)
+    return max(1, more + len(re.findall(like, clean)) - len(re.findall(like, raw)))
+
+
+def _answer(s, secs, job, raw: bytes, port: str, before: bytes = b"") -> tuple[bytes, str]:
+    """What a console answers to what was typed (raw; empty when only listening), and how it ended. It is over when the prompt is back, and at
+    the latest after secs. Silence alone ends nothing: many commands work for a long time without a word.
+    Every typed line gives one prompt. With fewer than that a later line is still running, maybe without a word, so it goes on listening. Only the
+    prompt of something from before can be missing for good, when it came while nobody listened: then it listens a little longer and says so.
+    When only the typed text came back last time and does again, the console is still busy: then it doesn't wait for long."""
+    c = CONSOLES.setdefault(port, {"open": 0, "busy": False})
+    if b"\x03" in raw or _prompts(before, b""):        # Ctrl+C throws away what waits in line. Or it had finished before this was typed
+        c.update(open=0, busy=False)
+    typed = len(re.findall(rb"\r\n|\r|\n", raw.rpartition(b"\x03")[2])) + (b"\x03" in raw)
+    want = c["open"] + typed
+    only_echo = lambda: bool(raw) and _plain(raw).startswith(_plain(bytes(buf)))
+    buf, start, shown, how = bytearray(), time.time(), 0, "no prompt seen"
+    last, looked = start, True
+    while time.time() < start + secs and not job.cancelled and len(buf) < (16 << 20):
+        new, now = s.read(4096), time.time()
+        if new:
+            buf += new
+            last, looked = now, False
+            continue
+        if not looked:
+            shown, looked = _prompts(bytes(buf), raw), True
+        if shown >= max(1, typed) and now - last >= (QUIET if shown >= want else UNSURE):
+            how = "the prompt is back" if shown >= want else "a prompt is back, but something from before may still be running"
+            break
+        if c["busy"] and now - start >= GIVE_UP and only_echo():
+            how = "stopped waiting: the console is still busy with something from before"
+            break
+    if not looked:
+        shown = _prompts(bytes(buf), raw)
+    c["open"] = 0 if shown and time.time() - last >= QUIET else max(0, want - shown)
+    c["busy"] = bool(c["open"]) and (only_echo() if raw else c["busy"])
+    return bytes(buf), how
+
+
 def _baud(p):
     b = num(p.get("baud"), 50, 4000000, "baud", 115200)
     return b
@@ -489,10 +554,16 @@ def _baud(p):
 
 def op_serial_capture(job, dev, p):
     secs = num(p.get("seconds"), 1, 3600, "seconds", 15)
+    began, how = time.time(), ""
     with _serial(dev, _baud(p)) as s:
-        data = _read_for(s, secs, job)
+        if CONSOLES.get(dev["path"], {}).get("open"):   # a typed command is still running: listen until it is done
+            job.log(f"listening until the prompt is back, at most {secs} s")
+            data, how = _answer(s, secs, job, b"", dev["path"])
+        else:
+            data = _read_for(s, secs, job)
     job.file("serial.bin").write_bytes(data)
-    job.log(f"captured {len(data)} bytes in {secs}s at {_baud(p)} baud"
+    secs = round(min(secs, time.time() - began))
+    job.log(f"captured {len(data)} bytes in {secs}s at {_baud(p)} baud" + (f" ({how})" if how else "")
             + ("" if data else " (nothing: wrong pins/baud, no common ground, or the device was quiet; "
                "power-cycle the device during the capture to catch its boot log)"))
 
@@ -537,14 +608,18 @@ def op_serial_send(job, dev, p):
         raise BridgeError("data is required (text to send; \\r, \\n, \\x03 escapes allowed)")
     secs = num(p.get("seconds"), 1, 600, "seconds", 5)
     raw = _unescape(text)
+    job.log(f"waiting for the answer, at most {secs} s")
     with _serial(dev, _baud(p)) as s:
         pre = s.read(65536)
+        began = time.time()
         s.write(raw)
         s.flush()
-        data = _read_for(s, secs, job)
-    job.file("transcript.bin").write_bytes(b"--- sent ---\n" + raw + b"\n--- received ---\n" + data)
-    job.log(f"sent {len(raw)} bytes, received {len(data)} bytes in {secs}s"
-            + (f" ({len(pre)} bytes were already waiting and are not included)" if pre else ""))
+        data, how = _answer(s, secs, job, raw, dev["path"], pre)
+        took = time.time() - began
+    job.file("transcript.bin").write_bytes((b"--- came in before ---\n" + pre + b"\n" if pre else b"")
+                                           + b"--- sent ---\n" + raw + b"\n--- received ---\n" + data)
+    job.log(f"sent {len(raw)} bytes, received {len(data)} bytes in {took:.0f} s ({how})"
+            + (f"; {len(pre)} bytes had come in before" if pre else ""))
 
 
 # ---------------------------------------------------------------- operations: logic analyzer

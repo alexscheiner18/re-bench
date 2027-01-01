@@ -6,6 +6,7 @@ read-only. What stays wrong for a while becomes a row in `troubles` until it is 
 the Setup page show it, and notify.py sends one message about it."""
 import asyncio
 import math
+import os
 import re
 import shutil
 import time
@@ -93,19 +94,43 @@ def ollama_limits(trouble: bool) -> tuple[str, str, str]:
             "On the server, run `~/rebench/host/setup-host.sh`. It asks for your password, and Ollama keeps running.")
 
 
+def _waited(p: Path) -> float:
+    """Share of the last 5 minutes in which something had to wait for memory."""
+    try:
+        return float(re.search(r"some .*avg300=([\d.]+)", p.read_text())[1])
+    except (OSError, TypeError):
+        return 0.0
+
+
+_hits: dict = {"n": None, "at": 0.0}    # how often Ollama ran into its own limit, and when last
+
+
+def _at_its_limit() -> bool:
+    """Whether Ollama ran into its own limit in the last minutes. The kernel counts that."""
+    try:
+        n = _fields(LIMITS / "memory.events").get("high", 0)
+    except OSError:
+        return False
+    if _hits["n"] is not None and n > _hits["n"]:
+        _hits["at"] = time.time()
+    _hits["n"] = n
+    return time.time() - _hits["at"] < 360
+
+
 def server_memory(trouble: bool) -> tuple[str, str, str]:
     m = {k: v * 1024 for k, v in _fields(PROC / "meminfo").items()}
     left, total, swap = m["MemAvailable"], m["MemTotal"], m.get("SwapTotal", 0)
-    try:
-        waiting = float(re.search(r"some .*avg300=([\d.]+)", (PROC / "pressure/memory").read_text())[1])
-    except (OSError, TypeError):
-        waiting = 0.0
+    # At its own limit Ollama waits although the server has plenty left, for example when it loads one big model after another. That is no shortage.
+    ollama = _waited(LIMITS / "memory.pressure") if _at_its_limit() else 0.0
+    waiting = max(0.0, _waited(PROC / "pressure/memory") - ollama)
     text = f"{_gb(left)} of {_gb(total)} are free for programs."
     helps = "Turn off a virtual machine or another big program."
     if left < MEM_LEFT[trouble]:
         return "bad", f"Only {text}", helps
     if waiting > WAITING[trouble]:
         return "bad", f"Programs had to wait for RAM for {waiting:.0f}% of the last 5 minutes. {text}", helps
+    if ollama >= 1:
+        text += f" Ollama waited at its own limit for {ollama:.0f}% of the last 5 minutes. That happens when it loads a big model and takes nothing from the others."
     parked = 100 * (1 - m.get("SwapFree", 0) / swap) if swap else 0
     return "ok", text + (f" Swap is {parked:.0f}% full. That’s fine as long as RAM is free: idle programs are parked there." if parked > 80 else ""), ""
 
@@ -122,6 +147,8 @@ CHECKS = [("own", "RE Bench’s RAM", own_memory, "RE Bench’s RAM is nearly fu
           ("ollama", "Ollama’s RAM limits", ollama_limits, "Ollama’s RAM limits aren’t the ones you set"),
           ("memory", "The server’s RAM", server_memory, "The server is short of RAM"),
           ("disk", "The server’s disk", disk, "The server’s disk is nearly full")]
+if not os.environ.get("OLLAMA_URL", "x").strip():       # RE Bench runs without Ollama here, so its limits are nobody's trouble
+    CHECKS = [c for c in CHECKS if c[0] != "ollama"]
 
 
 # ---------------------------------------------------------------- looking
@@ -136,6 +163,8 @@ def troubles() -> list[dict]:
 
 def look() -> dict:
     now, known, out = time.time(), {t["kind"]: t for t in troubles()}, []
+    for kind in known.keys() - {c[0] for c in CHECKS}:      # something that isn't checked any more
+        db.ex("UPDATE troubles SET ended=? WHERE id=?", now, known[kind]["id"])
     for kind, name, check, title in CHECKS:
         was = known.get(kind)
         try:

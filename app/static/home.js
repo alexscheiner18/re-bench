@@ -69,7 +69,7 @@ function startBox(setTitle) {
     fill(optBox, setrow("Use the web", "Looks things up. Your files are never uploaded.", sw(draft.web, "Use the web", (v) => { draft.web = v; draw(); })),
       setrow("Lock down the sandbox", "For files you don’t trust. Some tools run slower.", sw(draft.lock, "Lock down the sandbox", (v) => { draft.lock = v; draw(); })), vms,
       el("div", { class: "setrow stack" }, el("b", { text: "Model" }), model));
-    models().then((m) => { mdl = m; fill(model, m.models.map((x) => el("option", { value: x.name, text: `${pretty(x.name)} (${x.name}, ${gb(x.size)})` }))); model.value = draft.model || theModel(); },
+    models().then((m) => { mdl = m; fill(model, modelMenu(m.models, draft.model)); model.value = draft.model || theModel(); },
       (e) => fill(model, el("option", { text: e.message })));
     machines().then((m) => fill(vms, m.vms.filter((v) => !v.error).map((v) => setrow(`Use ${v.name}`, "A complete computer to try things in. It asks you first.", sw(draft.vm === v.name, `Use ${v.name}`, (on) => { draft.vm = on ? v.name : ""; draw(); drawOptions(); })))), () => {});
   }
@@ -91,7 +91,7 @@ function startBox(setTitle) {
     if (ideas.hidden) return;
     const kinds = new Set();
     const mine = draft.files.length ? [] : devices.filter((d) => DEVICE_IDEAS[d.kind] && !kinds.has(d.kind) && kinds.add(d.kind)).slice(0, 2);
-    fill(ideas, mine.map((d) => idea(DEVICE_IDEAS[d.kind][0], () => { draft.text = DEVICE_IDEAS[d.kind][1]; draft.devs.set(d.id, { id: d.id, label: d.label, kind: d.kind }); }, "plug")),
+    fill(ideas, mine.map((d) => idea(DEVICE_IDEAS[d.kind][0], () => { draft.text = DEVICE_IDEAS[d.kind][1]; draft.devs.set(d.id, asPick(d)); }, "plug")),
       FILE_IDEAS.slice(0, 3 - mine.length).map(([t, full]) => idea(t, () => { draft.text = full; })));
   }
 

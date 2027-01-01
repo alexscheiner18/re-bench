@@ -19,8 +19,6 @@ import time
 import zipfile
 from pathlib import Path
 
-import httpx
-
 sys.path[:0] = ["/app", "/venv/lib/python3.14/site-packages"]
 os.environ.update(GO_PROXY="file:///tmp/goproxy", NPM_REGISTRY="http://127.0.0.1:4873", MAX_TURNS="6", APP_TURNS="8")
 
@@ -411,30 +409,7 @@ def run(kind, turns, ctx=lambda i: 100, original=None):
     return pid, db.one("SELECT * FROM runs WHERE id=?", rid), [s["content"] for s in db.q("SELECT content FROM steps WHERE run_id=? AND kind='status'", rid)]
 
 
-def pace_of_models():
-    """What makes a model faster is only sent to models that can do it, and is the same in every request of a run"""
-    asked, there = [], {"ahead": {"capabilities": ["vision"], "model_info": {"qwen4exp.nextn_predict_layers": 1}}, "plain": {"capabilities": ["tools"], "model_info": {"qwen35moe.block_count": 40}}}
-
-    class Ollama:
-        async def post(self, path, json):
-            asked.append(json["model"])
-            known = json["model"] in there
-            return httpx.Response(200 if known else 404, json=there.get(json["model"], {"error": "not found"}), request=httpx.Request("POST", "http://ollama" + path))
-    was, agent.client = agent.client, Ollama()
-
-    async def go(model):
-        agent.PACE[1] = await agent.pace(model)
-        o = agent.options(1, 65536)
-        agent.PACE.pop(1)
-        return o, await agent.has_vision(model)
-    ahead, plain, again, gone = (asyncio.run(go(m)) for m in ("ahead", "plain", "ahead", "gone"))
-    check("a model that guesses ahead is told how far", ahead == ({"num_ctx": 65536, "num_thread": 8, "draft_num_predict": 1}, True) and again == ahead and asked.count("ahead") == 1, (ahead, asked))
-    check("... another isn't, nor one Ollama knows nothing about", plain == ({"num_ctx": 65536, "num_thread": 8}, False) and gone == plain and "gone" not in agent.ABOUT, (plain, gone))
-    agent.client = was
-
-
 def test_agent():
-    pace_of_models()
     n = iter(range(1000))
     pid, r, st = run("app", lambda i, t: call("write_file", path=f"f{next(n)}.txt", content="x") if i < 8 else "All done, it works now.")
     check("still asks for a tool on its last turn: gets one more for the answer", r["status"] == "done" and r["answer"] == "All done, it works now." and len(seen) == 9 and seen[7][0] is False, (r["status"], r["error"], len(seen)))

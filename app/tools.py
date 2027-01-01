@@ -241,7 +241,8 @@ SCHEMAS = [
         "retry.",
         {"device": hardware.DEVICE_PARAM, "op": {"type": "string", "enum": [k for k, v in hardware.OPS.items() if v[0] != "read"]},
          "reason": {"type": "string", "description": "why this is needed, shown to the user"},
-         "file": P, "data": {"type": "string", "description": "serial_send: text to send, escapes like \\r allowed"},
+         "file": P, "data": {"type": "string", "description": "serial_send: the text to type. Enter is pressed after it. Keys: \\x03 is Ctrl+C, \\t Tab, \\r Enter. For a backslash itself write \\\\"},
+         "enter": {"type": "boolean", "description": "serial_send: false types the text without Enter"},
          **hardware.SCHEMA_PARAMS}, ["device", "op", "reason"]),
     _fn("hw_job", "Check a long hardware job (from hw_read/hw_write) and download its result when done; "
         "cancel=true stops it.", {"job": S, "cancel": {"type": "boolean"}}, ["job"]),

@@ -26,11 +26,33 @@ function computerDialog(b, changed) {
   } }, el("h2", { class: "h2", text: capital(b.name) }),
     b.error ? el("p", { class: "bad", text: b.error }) : el("p", { class: "soft", text: `Connected. It has ${gb(h.free_bytes)} free for copies of drives.` + (h.allow_writes ? "" : " It only allows reading.") }),
     missing.length > 0 && el("p", { class: "soft", text: `Not installed there: ${missing.join(", ")}.` }),
+    b.old && el("p", { class: "soft", text: "There’s a newer version of its program. With this one, a step that types on a console always waits the whole time, even if the answer is there at once. To update it, copy the bridge folder to it again and run install.sh." }),
     field("Name", name), field("Address", url), field("Token", token), msg,
     el("div", { class: "acts" }, btn("Remove", async () => {
       if (!await sure(`Remove ${capital(b.name)}?`, "Projects keep their ticks, but its devices show as not connected. You can add it again later.", "Remove")) return;
       try { changed(await api("DELETE", `/api/hardware/bridges/${encodeURIComponent(b.name)}`)); d.close(); } catch (err) { msg.textContent = err.message; }
     }, { cls: "danger first" }), btn("Cancel", () => d.close()), save)));
+}
+
+/* One device: the name you give it. The server keeps it, so it's the same on every computer and phone. */
+function deviceDialog(d, done) {
+  const name = textIn({ value: d.name || "", maxlength: 40, autocapitalize: "sentences", enterkeyhint: "done", placeholder: "for example Old router" });
+  const msg = el("p", { class: "fine bad", role: "status" });
+  const save = async (text) => {
+    msg.textContent = "";
+    try { d.name = (await api("PUT", "/api/hardware/name", { device: d.id, name: text })).name; } catch (err) { msg.textContent = err.message; return; }
+    const picked = draft.devs.get(d.id);
+    if (picked) picked.name = d.name;
+    hwAsked = null;        // the kept list may still have the old one
+    w.close(); done();
+    toast(d.name ? `It’s called ${d.name} now.` : "It goes by its own name again.");
+  };
+  const w = openDialog("ask-box", "Name this device", el("form", { onsubmit: (e) => {
+    e.preventDefault();
+    if (name.value.trim()) save(name.value); else { msg.textContent = "Type a name first."; name.focus(); }
+  } }, field("Device name", name, `You’ll see it everywhere instead of “${technicalName(d)}”. The model knows it too, so you can use it in what you ask.`), msg,
+    el("div", { class: "acts" }, d.name && btn("Remove the name", () => save(""), { cls: "quiet first" }), btn("Cancel", () => w.close()), el("button", { class: "btn main", text: "Save" }))));
+  name.focus(); name.select();
 }
 
 async function renderHardware() {
@@ -40,14 +62,19 @@ async function renderHardware() {
   let hw = null, using = new Map();
   show(el("div", { class: "page mid" }, el("div", { class: "headrow" }, el("h1", { class: "ptitle grow", text: "What’s plugged in" }), again), sub, devs, folds, adder, vm.node, log));
 
+  // the list may have been looked up again while the window was open
+  const naming = (d, node, anew) => () => deviceDialog(d, () => (node().isConnected ? node().replaceWith(anew()) : look(true)));
   function card(d, b, several) {
     const [icon, can] = CAN[d.kind] || ["chip", ""], run = using.get(d.id), usable = d.ops.length > 0;
-    return el("section", { class: "card dev" }, el("div", { class: "headrow" }, ic(icon, "big"), el("span", { class: "grow" }), el("span", { class: "tag" }, dot(run ? "work" : usable ? "" : "wait"), run ? "In use" : usable ? "Free" : "Not ready")),
-      el("h2", { text: deviceName(d), title: d.id }), el("p", { class: "soft" }, usable ? can : "Unlock the phone, allow USB debugging for this computer, then look again.", several && ` It’s plugged into ${capital(b.name)}.`),
+    const node = el("section", { class: "card dev" }, el("div", { class: "headrow" }, ic(icon, "big"), el("span", { class: "grow" }), el("span", { class: "tag" }, dot(run ? "work" : usable ? "" : "wait"), run ? "In use" : usable ? "Free" : "Not ready")),
+      el("h2", { text: deviceName(d), title: d.id }),
+      el("p", { class: "fine own" }, d.name && technicalName(d) + ". ", link(d.name ? "Rename" : "Give it a name", naming(d, () => node, () => card(d, b, several)))),
+      el("p", { class: "soft" }, usable ? can : "Unlock the phone, allow USB debugging for this computer, then look again.", several && ` It’s plugged into ${capital(b.name)}.`),
       run ? el("a", { class: "btn small", href: `#/p/${run.project_id}/r/${run.run_id}` }, el("span", { class: "cut", text: `Open ${run.project}` }))
-        : usable && btn("Use in a new project", () => { draft.mode = "apart"; draft.devs.set(d.id, { id: d.id, label: d.label, kind: d.kind }); location.hash = "#/"; }, { cls: "small" }));
+        : usable && btn("Use in a new project", () => { draft.mode = "apart"; draft.devs.set(d.id, asPick(d)); location.hash = "#/"; }, { cls: "small" }));
+    return node;
   }
-  const line = (d) => el("p", { class: "devline" }, el("b", { text: deviceName(d) }), el("small", { text: d.kind === "host" ? "Lists its parts, sensors and firmware tables." : d.why_protected ? capital(d.why_protected) + (d.kind === "block" ? ". Its health can still be checked." : ".") : (CAN[d.kind] || ["", ""])[1] }));
+  const line = (d) => { const node = el("p", { class: "devline" }, el("b", {}, deviceName(d) + " ", d.name && link("Rename", naming(d, () => node, () => line(d)))), el("small", { text: d.kind === "host" ? "Lists its parts, sensors and firmware tables." : d.why_protected ? capital(d.why_protected) + (d.kind === "block" ? ". Its health can still be checked." : ".") : (CAN[d.kind] || ["", ""])[1] })); return node; };
 
   function draw() {
     const real = hw.bridges.filter((b) => !isTest(b)), test = hw.bridges.filter(isTest), own = (d) => d.protected || d.kind === "host";

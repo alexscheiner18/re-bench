@@ -117,11 +117,20 @@ function hardware(again) {
 const gb = (n) => (n == null ? "?" : n < 10e9 ? (n / 1e9).toFixed(1) : Math.round(n / 1e9)) + " GB";
 const size = (n) => (n < 1000 ? n + " bytes" : n < 1e6 ? Math.round(n / 1e3) + " KB" : n < 1e9 ? (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + " MB" : gb(n));
 const kctx = (n) => Math.round(n / 1024) + "K";
-/* "qwen3-coder:30b-q4" -> "Qwen3 coder 30B". The exact name is always one click away. */
+/* "qwen3-coder:30b-q4" -> "Qwen3 coder 30B", and a model of the other engine, "@qwen4-35b-a3b-q4_k_m" -> "Qwen4 35B". The exact name is always one click away. */
 function pretty(name) {
-  const [n, tag = ""] = String(name || "").split(":"), big = (tag.match(/^\d+(\.\d+)?[bm]/i) || [""])[0];
+  let [n, tag = ""] = String(name || "").split(":");
+  if (n.startsWith("@")) {
+    const m = n.slice(1).split("/").pop().replace(/\.gguf$/i, "").match(/^(.+?)(?:[-_ ](\d+(?:\.\d+)?[bm])(?![a-z0-9]).*)?$/i);
+    [n, tag] = m ? [m[1], m[2] || tag] : [n.slice(1), tag];
+  }
+  const big = (tag.match(/^\d+(\.\d+)?[bm]/i) || [""])[0];
   return capital(n.split("/").pop().replace(/[-_]+/g, " ")) + (big && " " + big.toUpperCase());
 }
+/* The menu of models: what it is, where it runs, how big it is. One that was picked and isn't there right now stays in it, and says so. */
+const modelMenu = (list, picked) => [
+  ...list.map((x) => el("option", { value: x.name, text: x.engine ? `${pretty(x.name)} on ${x.engine} (${x.name.slice(1)})` : `${pretty(x.name)} (${x.name}, ${gb(x.size)})` })),
+  picked && !list.some((x) => x.name === picked) && el("option", { value: picked, text: `${pretty(picked)} (${picked.replace(/^@/, "")}, not there right now)` })];
 const oneLine = (t) => t.replace(/ /g, "\u00a0");      // "5 h ago" never breaks over two lines
 /* How far a run is. far comes from the server: its round and how many it gets, and on a long thought since when and about how many words. */
 function farText(far, steps) {
@@ -342,6 +351,7 @@ addEventListener("keydown", (e) => { if (e.key === "Escape" && pops.size) [...po
 let bench = null;          // the server's last answer
 let watching = new Map();  // run id -> what was running at the last look
 let onBench = null;        // the open page hears about every answer
+let onShow = null;         // the open project page: what the button in the details window does for a job that is on this page already
 let finished = "";         // shown in the browser tab until the user looks at the page
 let here = { page: "home" };
 const looking = () => document.visibilityState === "visible" && document.hasFocus();
@@ -422,26 +432,32 @@ addEventListener("focus", poll);
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") poll(); });
 
 let around = "";      // what the details window says about the rest of the bench, fetched when it opens
+let pressed = false;  // a finger or the mouse button is down in that window: drawn anew right then, it would swallow the click
+$("#hostpop").addEventListener("pointerdown", () => { pressed = true; });
+for (const t of ["pointerup", "pointercancel"]) addEventListener(t, () => setTimeout(() => { pressed = false; }, 100));
 function drawHostPop() {
+  if (pressed) return;
   const h = bench, pop = $("#hostpop");
   if (!h) return fill(pop, el("p", { text: "RE Bench’s server doesn’t answer. It may be restarting." }));
   const run = h.busy[0], a = h.approvals[0], used = h.mem_total - h.mem_available, pct = Math.round(100 * used / h.mem_total);
   const model = h.loaded.map((m) => {
+    if (m.engine) return el("p", { class: "fine" }, el("span", { class: "mono", text: m.name.slice(1) }), ` is loaded in ${m.engine}${m.context ? `, which keeps up to ${kctx(m.context)} in mind` : ""}.`);
     const cards = m.size_vram || 0, ram = Math.max(0, (m.size || 0) - cards);
     return el("p", { class: "fine" }, el("span", { class: "mono", text: m.name }), ` takes up ${words(ram > 5e8 && gb(ram) + " of it", cards > 5e8 && gb(cards) + " on the graphics cards") || gb(m.size)}.`);
   });
+  const there = run && onShow ? onShow(run) : null;       // null: it's on another page. false: on this one, and there is nothing more to show
   fill(pop, el("div", { class: "pophead" }, dot(a ? "wait" : run ? "work" : h.ollama ? "" : "bad"),
       el("strong", { text: !h.ollama ? "The model server doesn’t answer" : a ? `Waiting for your OK on ${a.project}` : run ? `${run.talk ? "Planning" : "Working on"} ${run.project}` : "Nothing is running" })),
     run && el("p", { class: "soft", text: run.say + "." }),
     run && run.far && run.far.rounds && el("p", { class: "fine", text: farText(run.far) + ". A round can hold several steps. After the last one you can ask it to carry on." }),
+    there ? btn(a ? "Show its question" : "Watch it work", there, { cls: "small" }) : run && there === null && el("a", { class: "btn small", href: whereIs(run), text: run.talk ? "Open the plan" : "Open this job" }),
     el("div", { class: "bar" + (pct > 90 ? " hot" : ""), role: "img", "aria-label": `${pct}% of RAM in use` }, el("span", { style: `width:${pct}%` })),
     el("p", { class: "fine", text: `${Math.round(used / 1e9)} of ${Math.round(h.mem_total / 1e9)} GB of RAM in use.` }), model,
     !h.loaded.length && !run && el("p", { class: "fine", text: "The model loads when a run starts, and makes room again when it has nothing to do." }),
     run && run.ctx_used ? el("p", { class: "fine", text: `This run has read and written ${kctx(run.ctx_used)} of the ${kctx(run.num_ctx)} it can keep in mind` + (run.tps ? `, at ${Math.round(run.tps)} tokens a second.` : ".") }) : null,
     el("p", { class: "fine" }, h.sandbox ? "The sandbox is up. " : el("b", { class: "bad", text: "The sandbox is down, so tools can’t run. " }), around),
     (h.troubles || []).map((t) => el("p", { class: "fine bad" }, t.title + ". ", el("a", { class: "link", href: "#/setup", text: "What helps" }))),
-    (h.vm || []).map((u) => el("p", { class: "fine" + (u.state === "stuck" ? " bad" : "") }, el("a", { class: "link", href: "#/hardware", text: u.vm }), `: ${vmUse(u)}`)),
-    run && el("a", { class: "btn small", href: whereIs(run), text: "Open it" }));
+    (h.vm || []).map((u) => el("p", { class: "fine" + (u.state === "stuck" ? " bad" : "") }, el("a", { class: "link", href: "#/hardware", text: u.vm }), `: ${vmUse(u)}`)));
 }
 popover($("#status"), $("#hostpop"), async () => {
   drawHostPop();
@@ -451,7 +467,7 @@ popover($("#status"), $("#hostpop"), async () => {
     + (al ? (al.problem ? "Discord alerts have a problem." : al.configured ? "Discord alerts are on." : "Discord alerts are off.") : "");
   if (!$("#hostpop").hidden) drawHostPop();
 });
-$("#hostpop").addEventListener("click", (e) => { if (e.target.closest("a")) [...pops].forEach((p) => p.set(false)); });
+$("#hostpop").addEventListener("click", (e) => { if (e.target.closest("a, button")) [...pops].forEach((p) => p.set(false)); });
 
 // ------------------------------------------------------------------ moving between pages
 const PAGES = [["home", "Home", "home"], ["projects", "Projects", "stack"], ["hardware", "Hardware", "chip"], ["memory", "Memory", "bulb"], ["setup", "Setup", "sliders"]];
@@ -470,7 +486,7 @@ function route() {
   let page = m ? "project" : hash.slice(2).split("/")[0] || "home";
   if (MOVED[page]) { history.replaceState(null, "", "#/" + MOVED[page]); page = MOVED[page]; }
   if (here.hash) places[here.hash] = view.scrollTop;
-  cleanup.forEach((f) => f()); cleanup = []; onBench = null; routeSeq++;
+  cleanup.forEach((f) => f()); cleanup = []; onBench = null; onShow = null; routeSeq++;
   document.querySelectorAll("dialog[open]").forEach((d) => d.close());
   [...pops].forEach((p) => p.set(false));
   here = { page: page === "build" || page === "plan" ? "home" : page, pid: m ? +m[1] : null, hash };
@@ -538,8 +554,10 @@ addEventListener("keydown", (e) => {
 });
 
 // ------------------------------------------------------------------ devices to tick (start box and project)
+/* What a device is called: the name the user gave it, or else its own. */
+const deviceName = (d) => d.name || technicalName(d);
 /* "usb-FTDI_FT232R_USB_UART_A5028-if00-port0" -> "FTDI FT232R USB UART". Same rule as device() in story.py. */
-function deviceName(d) {
+function technicalName(d) {
   const t = d.label || d.id.slice(d.id.indexOf("/") + 1);
   if (d.kind === "serial") {
     const parts = t.replace(/^usb-/, "").replace(/-if\d.*$/, "").split("_");
@@ -548,6 +566,7 @@ function deviceName(d) {
   }
   return d.kind === "swd" ? "Debug probe" : d.kind === "host" ? "The computer itself" : capital(t.split(";")[0]);
 }
+const asPick = (d) => ({ id: d.id, label: d.label, kind: d.kind, name: d.name });
 /* picked: id -> device, changed in place. onChange runs after every tick. */
 function devicePicker(hw, picked, onChange) {
   const devs = new Map((hw.devices || []).map((d) => [d.id, d]));
@@ -558,7 +577,7 @@ function devicePicker(hw, picked, onChange) {
     const tick = box(picked.has(d.id)), state = d.missing ? "not connected" : d.protected ? (d.kind === "block" ? "health checks only" : "best left alone") : "";
     const b = el("button", { type: "button", class: "prow", role: "checkbox", "aria-checked": String(picked.has(d.id)), title: [d.id, d.why_protected].filter(Boolean).join("\n"), onclick: () => {
       const on = !picked.has(d.id);
-      if (on) picked.set(d.id, { id: d.id, label: d.label, kind: d.kind }); else picked.delete(d.id);
+      if (on) picked.set(d.id, asPick(d)); else picked.delete(d.id);
       tick.classList.toggle("on", on); b.setAttribute("aria-checked", String(on));
       onChange();
     } }, tick, el("span", { class: "grow" }, deviceName(d), twins(d) && el("small", { class: "mono", text: d.id.split(":").pop() })), state && el("span", { class: "soft small" + (d.missing ? " bad" : ""), text: state }));

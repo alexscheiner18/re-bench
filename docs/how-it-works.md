@@ -16,6 +16,7 @@ phone/PC ──► rebench (:8095)  ─────────────► O
 ```
 
 - **Its own loop** (`app/agent.py`). It talks straight to Ollama's tool-calling API, with no agent framework in between.
+  [Another engine](engines.md) can run the model too.
 - **Every tool runs in the sandbox** (`app/runner.py`, `app/tools_impl.py`). Even if a hostile file breaks a parser or is
   executed, it has no network and can't change your files.
 - **Lockdown is a switch per project** (off by default, `app/lockdown.py`). Normally a program that is executed can read the
@@ -63,6 +64,8 @@ The words come from `app/story.py`: it only reads what a run saved and never tal
 app/main.py        HTTP API, live events, downloads, report export
 app/door.py        who may talk to it: keeps other websites out
 app/agent.py       the loop, the connection to Ollama, the check for enough memory
+app/engine.py      other engines than Ollama: llama.cpp, Strata, Basalt ... (docs/engines.md)
+app/lend.py        lets other programs chat with their models, Open WebUI for example
 app/tools.py       the tools as the model sees them, and who runs what
 app/registry.py    which tools a run starts with, and the rest on demand
 app/sandbox.py     the app's side of the sandbox

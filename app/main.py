@@ -19,6 +19,7 @@ import agent
 import creator
 import door
 import hardware
+import lend
 import mcp_client
 import memory
 import notify
@@ -31,6 +32,7 @@ import web
 import sandbox
 import tools
 import db
+import engine
 
 STATIC = Path(__file__).parent / "static"
 MAX_UPLOAD = 1024 * 1024 * 1024  # 1 GiB
@@ -49,7 +51,7 @@ async def lifespan(app):
     await asyncio.to_thread(talk.startup)
     await asyncio.to_thread(addons.startup)
     await asyncio.to_thread(memory.backfill)  # index earlier runs for recall, once
-    tasks = [asyncio.create_task(f()) for f in (agent.worker, notify.watch, empty_trash, vm.watch, selfcheck.watch)]
+    tasks = [asyncio.create_task(f()) for f in (agent.worker, agent.adopt, notify.watch, empty_trash, vm.watch, selfcheck.watch)]
     yield
     for t in tasks:
         t.cancel()
@@ -57,6 +59,7 @@ async def lifespan(app):
 
 app = FastAPI(lifespan=lifespan)
 app.add_middleware(door.Door)     # other websites can't get in through a visitor's browser
+app.include_router(lend.router)
 
 
 def project_or_404(pid: int) -> dict:
@@ -82,9 +85,10 @@ async def host():
 
 
 @app.get("/api/server")
-def server_checks():
+async def server_checks():
     """What RE Bench found when it last looked after itself and its server."""
-    return selfcheck.state()
+    st, others = await asyncio.to_thread(selfcheck.state), await engine.rows()
+    return {**st, "checks": others + st["checks"]}
 
 
 @app.get("/api/home")
@@ -326,7 +330,7 @@ async def models():
         return {"models": ms, "ctx_choices": CTX_CHOICES, "default_model": default, "default_ctx": DEFAULT_CTX,
                 "android": Path("/opt/android-sdk/platforms").is_dir()}     # whether Android apps can be built here
     except Exception as e:
-        raise HTTPException(502, f"Ollama unreachable: {e}")
+        raise HTTPException(502, f"Nothing that runs models answers: {e}")
 
 # ---------------------------------------------------------------- projects
 
@@ -906,6 +910,20 @@ def hw_delete(name: str):
     return hw_status()
 
 
+class DeviceName(BaseModel):
+    device: str
+    name: str = ""             # empty takes the name away
+
+
+@app.put("/api/hardware/name")
+def hw_name(body: DeviceName):
+    """What the user calls a device, on every page."""
+    try:
+        return {"name": hardware.set_name(body.device, body.name)}
+    except hardware.HwError as e:
+        raise HTTPException(400, str(e))
+
+
 @app.get("/api/hardware/audit")
 def hw_audit_log():
     local = db.q("SELECT a.*, p.name AS project FROM hw_audit a LEFT JOIN projects p ON p.id=a.project_id "
@@ -1126,7 +1144,7 @@ def approval(aid: int):
     a = db.one("SELECT * FROM approvals WHERE id=?", aid)
     if not a:
         raise HTTPException(404)
-    return {**a, "plain": story.ask(a)}
+    return {**a, "plain": story.ask(a, hardware.name_of(a["device"]))}
 
 
 @app.post("/api/approvals/{aid}")
@@ -1285,7 +1303,7 @@ def report(pid: int):
                 out += [f"- step {sid}: `{s['tool']}` {json.dumps(args)}", "", "```", body, "```", ""]
     out += ["## Questions asked", ""]
     for r in db.q("SELECT * FROM runs WHERE project_id=? AND talk IS NULL ORDER BY id", pid):
-        out += [f"### Run {r['id']} — {r['status']} ({r['model']}, {r['num_ctx'] // 1024}K)", "",
+        out += [f"### Run {r['id']} — {r['status']} ({r['model'].lstrip('@')}, {r['num_ctx'] // 1024}K)", "",
                 f"**Q:** {r['prompt']}", ""]
         for s in db.q("SELECT content FROM steps WHERE run_id=? AND kind='said' ORDER BY id", r["id"]):
             out += [f"**Said while it worked:** {s['content']}", ""]

@@ -72,7 +72,7 @@ def asks(run_id: int | None = None) -> list[dict]:
     rows = db.q("SELECT a.*, p.name AS project FROM approvals a JOIN runs r ON r.id=a.run_id "
                 "JOIN projects p ON p.id=a.project_id WHERE a.status='pending' AND r.status='running' "
                 + ("AND a.run_id=? " if run_id else "") + "ORDER BY a.id", *([run_id] if run_id else []))
-    return [{**story.ask(a), "until": a["created"] + APPROVAL_SECONDS} for a in rows]
+    return [{**story.ask(a, hardware.name_of(a["device"])), "until": a["created"] + APPROVAL_SECONDS} for a in rows]
 
 
 def usual(kind: str) -> list[int] | None:

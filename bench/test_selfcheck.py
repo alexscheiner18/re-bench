@@ -1,18 +1,23 @@
-"""Checks for the self-checks: what counts as a problem, when it counts, and that each one is announced once. Works with made-up
-readings, so it needs no network, model or server:
+"""Checks for the self-checks: what counts as a problem, when it counts, and that each one is announced once. And the check
+before a model is loaded: does it fit? Works with made-up readings, so it needs no network, model or server:
 docker run --rm --network none --tmpfs /data:mode=1777 --tmpfs /tmp:mode=1777 -v <repo>/app:/app:ro \\
   -v <repo>/bench:/b:ro -w /app rebench:latest python3 /b/test_selfcheck.py"""
 import asyncio
 import collections
+import json
 import sys
 import time
 from pathlib import Path
 
 sys.path.insert(0, "/app")
 
+import httpx  # noqa: E402
+
+import agent  # noqa: E402
 import db  # noqa: E402
 import notify  # noqa: E402
 import selfcheck as sc  # noqa: E402
+import vm  # noqa: E402
 
 failed, REAL = 0, {k: getattr(sc, k) for k in ("OWN", "LIMITS", "SETTINGS", "PROC")}
 FAKE = Path("/tmp/fake")
@@ -57,6 +62,12 @@ def ollama(high, top, file="MemoryHigh=30G\nMemoryMax=32G"):
 def server(left=27, swap_free=.03, waiting=0.0):
     put(sc.PROC / "meminfo", f"MemTotal:       47679884 kB\nMemFree:  1000 kB\nMemAvailable:   {int(left * 1e9 / 1024)} kB\nActive(anon): 5 kB\nSwapTotal:  6291448 kB\nSwapFree:  {int(6291448 * swap_free)} kB")
     put(sc.PROC / "pressure/memory", f"some avg10=0.00 avg60=0.00 avg300={waiting:.2f} total=1\nfull avg10=99.00 avg60=99.00 avg300=99.00 total=1")
+
+
+def limit_hits(n, waiting):
+    """Ollama ran into its own limit n times so far, and waited for this share of the last 5 minutes"""
+    put(sc.LIMITS / "memory.events", f"low 0\nhigh {n}\nmax 0\noom 0\noom_kill 0")
+    put(sc.LIMITS / "memory.pressure", f"some avg10=0.00 avg60=0.00 avg300={waiting:.2f} total=1\nfull avg10=99.00 avg60=99.00 avg300=99.00 total=1")
 
 
 def disk(free):
@@ -120,6 +131,19 @@ server(waiting=14)
 check("server memory: programs have to wait for it", sc.server_memory(False)[0] == "bad" and "14% of the last 5 minutes" in sc.server_memory(False)[1], sc.server_memory(False))
 server(waiting=3.8)
 check("server memory: the worst of a normal week is no problem", sc.server_memory(False)[0] == "ok")
+limit_hits(500, 0), server(), sc.server_memory(False)
+server(left=40, waiting=11.3), limit_hits(900, 10.6)
+s, t, _ = sc.server_memory(False)
+check("server memory: Ollama at its own limit is no shortage of the server (New Year's Eve 2026)", s == "ok" and "40 GB of 49 GB" in t and "Ollama waited at its own limit for 11% of the last 5 minutes." in t, (s, t))
+check("... nor while the average goes down again", sc.server_memory(False)[0] == "ok")
+server(waiting=26), limit_hits(950, 10.6)
+check("... but what the others wait for still counts", sc.server_memory(False)[0] == "bad" and "wait for RAM for 15% of" in sc.server_memory(False)[1], sc.server_memory(False))
+clock.t += 400
+server(waiting=11.3)
+check("server memory: Ollama waits without being at its limit, so others push it out: a shortage", sc.server_memory(False)[0] == "bad", sc.server_memory(False))
+for f in ("memory.events", "memory.pressure"):
+    (sc.LIMITS / f).unlink()
+check("... and without those numbers all of it counts", sc.server_memory(False)[0] == "bad", sc.server_memory(False))
 server(), (sc.PROC / "pressure/memory").unlink()
 check("server memory: works without the waiting times", sc.server_memory(False)[0] == "ok")
 all_fine()
@@ -236,5 +260,67 @@ db.ex("DELETE FROM troubles")
 real = sc.look()["checks"]
 check("real readings: all but Ollama's limits can be read in any container", all(c["state"] != "none" for c in real if c["kind"] in ("memory", "disk")) and "MB" in real[0]["text"] + "MB" * (real[0]["state"] == "none"), real)
 print("    ", *(f"{c['name']}: {c['text']}" for c in real), sep="\n     ")
+
+# ---------------------------------------------------------------- does a model fit?
+# The check before a model is loaded (agent.ensure_loaded), with a pretend Ollama. The numbers are the server's on 2026-12-28, when it said no with
+# 39 GB free: it had counted a table of 14 GB that stays on the disk.
+QWEN4, QWEN35, OTHER = "qwen4:35b", "qwen3.5:35b", "other:70b"
+SIZES = {QWEN4: 36_980_000_000, QWEN35: 22_070_000_000, OTHER: 42_000_000_000}
+TABLES = {QWEN4: [{"name": "blk.0.ffn_down_exps.weight", "type": "Q6_K", "shape": [512, 2048, 256]}, {"name": "per_layer_token_embd.weight", "type": "Q5_0", "shape": [128, 160003584]}],
+          QWEN35: [{"name": "token_embd.weight", "type": "Q4_K", "shape": [2048, 248320]}]}
+K = 1024
+asked, resident = [], []
+
+
+def server(req):
+    path, body = req.url.path, json.loads(req.content or b"{}")
+    asked.append((path, body))
+    if path == "/api/show":
+        return httpx.Response(500) if body["model"] == OTHER else httpx.Response(200, json={"tensors": TABLES[body["model"]]})
+    return httpx.Response(200, json={"/api/ps": {"models": resident}, "/api/tags": {"models": [{"name": k, "size": v} for k, v in SIZES.items()]}}.get(path, {}))
+
+
+def load(model, num_ctx, free):
+    """-> "" when it went on and had Ollama load the model, else why not"""
+    asked.clear()
+    agent.meminfo = lambda: {"MemAvailable": free * 1e9}
+
+    async def go():
+        agent.client = httpx.AsyncClient(base_url="http://m", transport=httpx.MockTransport(server))
+        await agent.ensure_loaded(1, model, num_ctx)
+    try:
+        asyncio.run(go())
+    except agent.RunError as e:
+        return str(e)
+    return "" if asked[-1][0] == "/api/generate" and asked[-1][1]["options"]["num_ctx"] == num_ctx else "it never asked Ollama to load it"
+
+
+calls = lambda: [p for p, _ in asked]
+vm.give_memory_back, vm.memory_held = lambda: 0, lambda: " Your virtual machine box is on and holds 8 GB."
+why = load(QWEN4, 256 * K, 38.9)
+check("Qwen 4 with 256K and 39 GB free is loaded", why == "", why)
+check("... its table on the disk is left out", agent.ON_DISK[QWEN4] == 14_080_315_392, agent.ON_DISK)
+check("... Ollama is asked for that only once", load(QWEN4, 128 * K, 38.9) == "" and "/api/show" not in calls(), asked)
+why = load(QWEN4, 256 * K, 26)
+check("too little for 256K: it says how much, and that 128K fits", "needs ~27.4 GB" in why and "only 26.0 GB available" in why and "It fits with 128K to keep in mind instead of 256K." in why and why.endswith("holds 8 GB."), why)
+check("... Ollama doesn't get to load it", "/api/generate" not in calls(), asked)
+check("... and 128K really fits", load(QWEN4, 128 * K, 26) == "")
+why = load(QWEN4, 256 * K, 20)
+check("less still: 64K", "It fits with 64K to keep in mind instead of 256K." in why, why)
+why = load(QWEN4, 256 * K, 12)
+check("far too little: a smaller model", "Try a smaller model. Your virtual machine" in why and "It fits" not in why, why)
+why = load(QWEN4, 128 * K, 22.0)
+check("6 GB always stay for the other services", "needs ~22.1 GB" in why and load(QWEN4, 128 * K, 22.2) == "", why)
+why = load(QWEN35, 256 * K, 26)
+check("a model without such a table counts as before", "needs ~26.6 GB" in why and load(QWEN35, 256 * K, 27) == "" and agent.ON_DISK[QWEN35] == 0, why)
+why = load(OTHER, 128 * K, 39)
+check("Ollama doesn't say: all of it counts, and the next time it is asked again", "needs ~41.2 GB" in why and OTHER not in agent.ON_DISK, why)
+TABLES[QWEN35] = [{"name": "per_layer_token_embd.weight", "type": "Q9_NEW", "shape": [128, 160003584]}]
+agent.ON_DISK.clear()
+why = load(QWEN35, 256 * K, 26)
+check("a table packed in a way it doesn't know counts, too", "needs ~26.6 GB" in why, why)
+resident.append({"name": QWEN4, "size": 19_400_000_000, "size_vram": 5_400_000_000})
+check("a model that is in memory already: no check", load(QWEN4, 256 * K, 5) == "" and calls() == ["/api/ps", "/api/generate"], asked)
+
 print("ALL PASSED" if not failed else f"{failed} FAILED")
 sys.exit(bool(failed))

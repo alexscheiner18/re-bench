@@ -57,6 +57,9 @@ for tool, args, ok, want in [
 ]:
     check(f"{tool}: {want}", story.say(tool, args, ok), want)
 check("a step that is still running", story.now("running tool", {"tool": "decompile", "args": {"function": "main"}}, True), "Decompiling main")
+typing = lambda s: story.now("running tool", {"tool": "hw_write", "args": {"op": "serial_send", "data": "uname -a", "seconds": s}}, True)
+check("a console can take its time: it says how long", [typing(s) for s in (120, 60, "45", 5, None)],
+      ["Typing uname -a on the console" + x for x in (", then waiting up to 2 minutes for its answer", ", then waiting up to 1 minute for its answer", ", then waiting up to 45 seconds for its answer", "", "")])
 check("before the first step", story.now("thinking", None, False), "Thinking about where to start")
 check("keys and text", story.typed("help\\r\\x03"), [{"text": "help"}, {"key": "Enter"}, {"key": "Ctrl+C"}])
 
@@ -69,7 +72,7 @@ for tool in [*schemas, "gone_tool"]:
     for args in [None, [], "text", 5, {}, *({k: v} for k in keys for v in odd), *({k: v for k in keys} for v in odd)]:
         for ok in (True, False):
             try:
-                t = story.say(tool, args, ok) + story.doing(tool, args) + story.line(tool, str(args), ok)
+                t = story.say(tool, args, ok) + story.now("running tool", {"tool": tool, "args": args}, True) + story.line(tool, str(args), ok)
                 if len(t) > 900:
                     long_.append((tool, args))
             except Exception as e:
@@ -175,6 +178,11 @@ check("the hardware log says what you answered", [(x["say"], x["how"]) for x in 
 
 check("a model that isn't there: the page says what to do", story.stopped("failed", "model 'qwen4:35b-a3b-q4_K_M' is not installed in Ollama")["text"],
       "This model isn’t installed yet. On the server, run: ollama pull qwen4:35b-a3b-q4_K_M")
+no = "not enough free RAM to load qwen4:35b-a3b-q4_K_M: needs ~41.5 GB (incl. 6 GB kept for other services), only 39.0 GB available. "
+check("too little memory: how much, and what helps", story.stopped("failed", no + "It fits with 128K to keep in mind instead of 256K. You can change that in the project's settings. Your virtual machine box is on."),
+      {"text": "The model needs 41.5 GB of free memory, and 39.0 GB were free.", "again": True,
+       "tip": "It fits with 128K to keep in mind instead of 256K. You can change that in the project’s settings. Your virtual machine box is on."})
+check("... also for a run from before that", story.stopped("failed", no + "Try a smaller context or model.")["tip"], "Try a smaller context or model.")
 
 print("\nall passed" if not fail else f"\n{fail} FAILED")
 raise SystemExit(bool(fail))

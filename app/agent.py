@@ -1,4 +1,4 @@
-"""The agent loop: our own, talking straight to Ollama's tool-calling API.
+"""The agent loop: our own, talking straight to Ollama's tool-calling API, or to another engine through engine.py.
 
 Every phase is explicit and visible (queued -> loading model -> reading context ->
 thinking -> writing -> running tool -> done/failed/cancelled), and every step is
@@ -6,16 +6,20 @@ saved before the next one starts."""
 import asyncio
 import base64
 import json
+import math
 import os
 import re
 import struct
 import threading
 import time
+from contextlib import aclosing
 
 import httpx
 
 import db
 import creator
+import engine
+import hardware
 import mcp_client
 import memory
 import vm
@@ -25,13 +29,17 @@ import sandbox
 import story
 import tools
 
-OLLAMA = os.environ.get("OLLAMA_URL", "http://host.docker.internal:11434")
+OLLAMA = os.environ.get("OLLAMA_URL", "http://host.docker.internal:11434").strip()     # empty: no Ollama, only the other engine (engine.py)
 KEEP_ALIVE = os.environ.get("KEEP_ALIVE", "30m")
 NUM_THREAD = int(os.environ.get("NUM_THREAD", "8"))
 # How many words ahead a model guesses that can (it checks each of them, so this changes how fast it is, not how good). Empty: as its makers set it.
-# Qwen 4, mostly on the processor: 33 tokens a second with 1, 30 with 2, 24 with 3, 21 with their 4, 27 without. Reading in larger
-# portions (num_batch) was tried too: the graphics card ran out of memory.
+# Qwen 4, mostly on the processor: 33 tokens a second with 1, 30 with 2, 24 with 3, 21 with their 4, 27 without.
 DRAFT_TOKENS = os.environ.get("DRAFT_TOKENS", "1")
+# How many tokens a model reads at once. Empty: Ollama's 512. What doesn't fit on the graphics card is carried there for every portion, so larger ones
+# save trips. Qwen 4 in a conversation of 41,600 tokens reads 321 a second instead of 193 and writes as fast as before. 2048 would read 492, but
+# leaves the card 0.2 GB. At 256K there is no room for it: the model doesn't load.
+BATCH_TOKENS = os.environ.get("BATCH_TOKENS", "1024")
+BATCH_UP_TO = 131072
 MAX_TURNS = int(os.environ.get("MAX_TURNS", "80"))
 APP_TURNS = int(os.environ.get("APP_TURNS", "120"))   # building takes more steps than looking: write, test, fix, look again
 ROOM = 0.7        # of the context: from here on older tool results are shortened (get_output shows them in full again)
@@ -43,11 +51,14 @@ LIVE: dict[int, dict] = {}   # run_id -> live state for the UI
 CANCEL: set[int] = set()
 QUEUE: asyncio.Queue = asyncio.Queue()
 SAY = threading.Lock()       # what the user writes while it works gets in before the run ends, or not at all
+LOADING = asyncio.Lock()     # the other engine loads one model at a time, for a job or for another program (lend.py)
+LENT: dict[str, int] = {}    # its model -> how many answers for other programs it is writing right now
 
-client = httpx.AsyncClient(base_url=OLLAMA, timeout=httpx.Timeout(30, connect=5))
+client = httpx.AsyncClient(base_url=OLLAMA or "http://off", timeout=httpx.Timeout(30, connect=5))
 NUM_GPU: dict[int, int | None] = {}  # run_id -> forced GPU layer count (None = Ollama decides)
 PACE: dict[int, dict] = {}           # run_id -> what makes its model faster: the same in every request, or Ollama loads the model again
 ABOUT: dict[str, dict] = {}
+TOO_FULL: dict[tuple, float] = {}    # (model, context) -> when the graphics card had no room for larger portions. Tried again after 12 hours
 
 
 def options(run_id: int, num_ctx: int) -> dict:
@@ -59,6 +70,8 @@ def options(run_id: int, num_ctx: int) -> dict:
 
 async def about(model: str) -> dict:
     """What Ollama knows about a model: whether it can look at images, and whether it guesses its next words ahead. Asked once."""
+    if engine.ours(model):
+        return await engine.about(model)
     if model not in ABOUT:
         try:
             d = (await client.post("/api/show", json={"model": model})).raise_for_status().json()
@@ -69,8 +82,59 @@ async def about(model: str) -> dict:
     return ABOUT[model]
 
 
-async def pace(model: str) -> dict:
-    return {"draft_num_predict": int(DRAFT_TOKENS)} if DRAFT_TOKENS and (await about(model)).get("ahead") else {}
+# Bytes for one number in each way a model's numbers are packed. Ollama only tells the way and the shape of a table, not its size.
+PACKED = {"F32": 4, "F16": 2, "BF16": 2, "Q8_0": 34 / 32, "Q6_K": 210 / 256, "Q5_K": 176 / 256, "Q5_0": 22 / 32, "Q5_1": 24 / 32, "Q4_K": 144 / 256,
+          "Q4_0": 18 / 32, "Q4_1": 20 / 32, "Q3_K": 110 / 256, "Q2_K": 84 / 256}
+ON_DISK: dict[str, int] = {}
+
+
+async def on_disk(model: str) -> int:
+    """Bytes of a model's file that need no room in memory. Qwen 4 has a table of 14 GB (of 37) of which it reads a few lines for every word, so it
+    stays on the disk. 0 if there is no such table, or when Ollama doesn't say. Asked once."""
+    if model not in ON_DISK:
+        try:
+            r = (await client.post("/api/show", json={"model": model, "verbose": True})).raise_for_status()
+            tables = (await asyncio.to_thread(r.json)).get("tensors") or []        # 8 MB of text
+            ON_DISK[model] = int(sum(math.prod(t["shape"]) * PACKED.get(t["type"], 0) for t in tables if t["name"].startswith("per_layer_token_embd")))
+        except Exception:
+            return 0
+    return ON_DISK[model]
+
+
+def ram_needed(size: int, num_ctx: int) -> float:
+    """What has to be free before a model is loaded: the part of it that doesn't fit on the graphics cards, its context (a careful guess,
+    on the server Qwen 4 took less), and what the other services keep."""
+    return max(0, size - VRAM_GB * 1e9) + num_ctx * 40_000 + RESERVE_GB * 1e9
+
+
+async def outgrows_cards(model: str) -> bool:
+    """Whether part of a model has to stay in the server's memory. Only then larger portions help."""
+    try:
+        tags = (await client.get("/api/tags")).raise_for_status().json().get("models", [])
+        return any(m["name"] == model and m["size"] > VRAM_GB * 1e9 for m in tags)
+    except Exception:
+        return False
+
+
+async def pace(model: str, num_ctx: int) -> dict:
+    """What makes a model faster. None of it changes how good its answers are."""
+    if engine.ours(model):      # whoever starts it decides that
+        return {}
+    o = {"draft_num_predict": int(DRAFT_TOKENS)} if DRAFT_TOKENS and (await about(model)).get("ahead") else {}
+    if BATCH_TOKENS and num_ctx <= BATCH_UP_TO and time.time() - TOO_FULL.get((model, num_ctx), 0) > 12 * 3600 and await outgrows_cards(model):
+        o["num_batch"] = int(BATCH_TOKENS)
+    return o
+
+
+def small_portions(run_id: int, model: str, num_ctx: int, why: str) -> bool:
+    """The graphics card has no room for the larger portions, for example because something else uses it: from here on the run reads in Ollama's own
+    small ones. True when that is a change, so another try makes sense."""
+    if "num_batch" not in PACE.get(run_id, {}) or not re.search(r"(?i)out of memory|resource limitations|unexpectedly stopped|has terminated|failed to load|while running the model", why):
+        return False
+    del PACE[run_id]["num_batch"]
+    TOO_FULL[model, num_ctx] = time.time()
+    db.add_step(run_id, "status", "The graphics card had no room to read in larger portions. It goes on in small ones, which only takes longer.")
+    return True
 
 
 class RunError(Exception):
@@ -84,6 +148,11 @@ class Cancelled(Exception):
 class ModelGlitch(Exception):
     """The model produced output Ollama couldn't parse; worth retrying the turn."""
 
+
+class OutOfRoom(ModelGlitch):
+    """The graphics card was full; the same turn again, in smaller portions (small_portions)."""
+
+
 # ---------------------------------------------------------------- host + models
 
 def meminfo() -> dict:
@@ -96,6 +165,8 @@ def meminfo() -> dict:
 
 
 async def ollama_ps() -> list[dict]:
+    if not OLLAMA:
+        return []
     try:
         return (await client.get("/api/ps")).json().get("models", [])
     except Exception:
@@ -103,16 +174,45 @@ async def ollama_ps() -> list[dict]:
 
 
 async def list_models() -> list[dict]:
-    r = await client.get("/api/tags")
-    r.raise_for_status()
-    loaded = {m["name"] for m in await ollama_ps()}
-    out = []
-    for m in r.json().get("models", []):
+    """Ollama's models, the biggest first, then those of the other engine. When one of the two doesn't answer, the other's are there all the same."""
+    others, out = await engine.models(), []
+    try:
+        r = await client.get("/api/tags") if OLLAMA else None
+        if r is not None:
+            r.raise_for_status()
+    except httpx.HTTPError:
+        if not others:
+            raise
+        r = None
+    if r is None and not others:
+        raise RunError("the other engine does not answer" if engine.ALL else "no engine is set up")
+    loaded = {m["name"] for m in await ollama_ps()} if r is not None else set()
+    for m in r.json().get("models", []) if r is not None else []:
         d = m.get("details", {})
         out.append({"name": m["name"], "size": m["size"], "params": d.get("parameter_size"),
                     "quant": d.get("quantization_level"), "family": d.get("family"),
                     "loaded": m["name"] in loaded})
-    return sorted(out, key=lambda x: -x["size"])
+    return sorted(out, key=lambda x: -x["size"]) + others
+
+
+async def adopt():
+    """Without Ollama, projects that used one of its models go on with the same model on the other engine, where it has the same name."""
+    while not OLLAMA and engine.ALL:
+        for m in await engine.models():
+            db.ex("UPDATE projects SET model=? WHERE model=?", m["name"], m["name"][1:])
+        if all(e.it and e.it["models"] for e in engine.ALL):        # all of them have been heard
+            return
+        await asyncio.sleep(10)
+
+
+async def _answers() -> bool:
+    if not OLLAMA:
+        return False
+    try:
+        await client.get("/api/version")
+        return True
+    except Exception:
+        return False
 
 
 async def host_status() -> dict:
@@ -122,18 +222,15 @@ async def host_status() -> dict:
             load = [float(x) for x in f.read().split()[:3]]
     except Exception:
         load = []
-    ollama_ok = True
-    try:
-        await client.get("/api/version")
-    except Exception:
-        ollama_ok = False
+    ollama_ok, ps, others = await asyncio.gather(_answers(), ollama_ps(), engine.look())
     return {
         "mem_total": mi.get("MemTotal"), "mem_available": mi.get("MemAvailable"),
         "swap_total": mi.get("SwapTotal"), "swap_free": mi.get("SwapFree"),
-        "load": load, "cpus": os.cpu_count(), "ollama": ollama_ok, "sandbox": sandbox.alive(),
+        "load": load, "cpus": os.cpu_count(), "ollama": ollama_ok or bool(others), "sandbox": sandbox.alive(),      # ollama: something that runs models answers
         "loaded": [{"name": m["name"], "size": m.get("size"), "size_vram": m.get("size_vram"),
                     "context": m.get("context_length"), "until": m.get("expires_at")}
-                   for m in await ollama_ps()],
+                   for m in ps] + [{"name": "@" + m["id"], "size": None, "size_vram": None, "context": m["ctx"], "until": None, "engine": it["name"]}
+                                   for it in others for m in it["models"] if m["loaded"]],
         "busy": [{"run_id": k, **_run_where(k), **v} for k, v in list(LIVE.items())],
     }
 
@@ -160,32 +257,108 @@ def gb(n) -> str:
     return f"{n / 1e9:.1f} GB"
 
 
-async def ensure_loaded(run_id: int, model: str, num_ctx: int):
+def taken(model: str) -> str | None:
+    """Why another program can't have this model right now"""
+    r = db.one("SELECT model FROM runs WHERE status='running' AND model<>? LIMIT 1", model)
+    return r and f"RE Bench is working with {r['model'].lstrip('@')} right now, and only one model fits into memory. Ask again when it is done, or pick that one"
+
+
+async def returned(model: str, tick=lambda: None):
+    """Another program is still getting an answer from a model that has to go now: that is waited for, but not forever"""
+    end = time.time() + 300
+    while any(n for m, n in LENT.items() if m != model) and time.time() < end:
+        tick()
+        await asyncio.sleep(1)
+
+
+async def bring(model: str, tick=lambda: None, lent: bool = False) -> dict:
+    """Has the other engine load this model, after everything else has made room for it. lent: for another program (lend.py), which counts LENT down again"""
+    while LOADING.locked():
+        tick()
+        await asyncio.sleep(.5)
+    async with LOADING:
+        if lent and (why := taken(model)):
+            raise engine.Trouble(why)
+        if not (await engine.about(model)).get("loaded"):
+            await returned(model, tick)
+            for m in await ollama_ps():         # two big models at the same time fit on hardly any server
+                try:
+                    await client.post("/api/generate", json={"model": m["name"], "keep_alive": 0}, timeout=120)
+                except httpx.HTTPError:
+                    pass                        # Ollama's trouble is no reason to stop here
+            await engine.make_room(model)
+            takes = engine.ram(model)
+            need = (takes + RESERVE_GB) * 1e9
+            for left in (3, 2, 1, 0):           # what Ollama or a machine held takes some seconds to come back
+                avail = meminfo()["MemAvailable"]
+                if not takes or avail >= need:
+                    break
+                if left == 3:
+                    await asyncio.to_thread(vm.give_memory_back)
+                if not left:
+                    raise RunError(f"not enough free RAM to load {model[1:]}: needs ~{gb(need)} (incl. {RESERVE_GB:.0f} GB kept for other services), "
+                                   f"only {gb(avail)} available. " + await asyncio.to_thread(vm.memory_held))
+                await asyncio.sleep(3)
+        m = await engine.load(model, tick)
+        if lent:
+            LENT[model] = LENT.get(model, 0) + 1
+        return m
+
+
+async def _other_ready(run_id: int, model: str, num_ctx: int) -> int:
+    """The same for the other engine. It loads its model by itself; here it is waited for. -> what it can keep in mind, at most what the project asks for"""
+    t0 = time.time()
+    live(run_id, phase="loading model", detail=model)
+    try:
+        m = await bring(model, lambda: check_cancel(run_id))
+    except engine.Trouble as e:
+        raise RunError(f"engine: {e}")
+    if time.time() - t0 > 3:
+        db.add_step(run_id, "status", f"{m['name']} had {model[1:]} ready in {time.time() - t0:.0f}s")
+    if m["ctx"] and m["ctx"] < num_ctx:
+        db.add_step(run_id, "status", f"{m['name']} was started with {m['ctx'] // 1024}K to keep in mind, so this run has that instead of {num_ctx // 1024}K.")
+        db.ex("UPDATE runs SET num_ctx=? WHERE id=?", m["ctx"], run_id)
+        num_ctx = m["ctx"]
+    return num_ctx
+
+
+async def ensure_loaded(run_id: int, model: str, num_ctx: int) -> int:
     """Pre-flight memory check, then load the model explicitly so 'loading' is its own
-    visible phase instead of looking like a hang."""
+    visible phase instead of looking like a hang. -> how much the model can keep in mind in this run"""
+    if engine.ours(model):
+        return await _other_ready(run_id, model, num_ctx)
+    if not OLLAMA:
+        raise RunError(f"model '{model}' needs Ollama, and there is none here. Pick another model in the project's settings")
     loaded = {m["name"]: m for m in await ollama_ps()}
     if model not in loaded:
+        await returned(model, lambda: check_cancel(run_id))
+        kept = "".join(f" {n} still holds its model: stop it, or pick that one in the project's settings." for n in await engine.free())
         tags = {m["name"]: m for m in (await client.get("/api/tags")).json().get("models", [])}
         if model not in tags:
             raise RunError(f"model '{model}' is not installed in Ollama")
         size = tags[model]["size"]
-        ctx_est = num_ctx * 40_000  # conservative KV-cache estimate
-        need = max(0, size - VRAM_GB * 1e9) + ctx_est + RESERVE_GB * 1e9
+        inside = size - await on_disk(model)
+        need = ram_needed(inside, num_ctx)
         others = sum(m.get("size", 0) - m.get("size_vram", 0) for m in loaded.values())
         avail = meminfo()["MemAvailable"] + others
         if avail < need and await asyncio.to_thread(vm.give_memory_back):
             avail = meminfo()["MemAvailable"] + others
         if avail < need:
+            less = next((c for c in (131072, 65536, 32768) if c < num_ctx and ram_needed(inside, c) <= avail), None)
             raise RunError(
                 f"not enough free RAM to load {model}: needs ~{gb(need)} "
                 f"(incl. {RESERVE_GB:.0f} GB kept for other services), only {gb(avail)} available. "
-                f"Try a smaller context or model.{await asyncio.to_thread(vm.memory_held)}")
+                + (f"It fits with {less // 1024}K to keep in mind instead of {num_ctx // 1024}K. You can change that in the project's settings."
+                   if less else "Try a smaller model.") + kept + await asyncio.to_thread(vm.memory_held))
         db.add_step(run_id, "status", f"Loading {model} ({gb(size)}) at {num_ctx // 1024}K context…")
     live(run_id, phase="loading model", detail=model)
     t0 = time.time()
-    r = await client.post("/api/generate", json={
+    load = lambda: client.post("/api/generate", json={
         "model": model, "prompt": "", "keep_alive": KEEP_ALIVE,
         "options": options(run_id, num_ctx)}, timeout=900)
+    r = await load()
+    if r.status_code != 200 and small_portions(run_id, model, num_ctx, r.text):
+        r = await load()
     if r.status_code != 200:
         hint = (" (the forced GPU-layers setting may be too high for the cards: lower it or set it to auto)"
                 if NUM_GPU.get(run_id) is not None else "")
@@ -193,6 +366,7 @@ async def ensure_loaded(run_id: int, model: str, num_ctx: int):
     dt = time.time() - t0
     if dt > 3:
         db.add_step(run_id, "status", f"Model ready in {dt:.0f}s")
+    return num_ctx
 
 
 def earlier(pid: int, task: str, n: int = 3) -> str:
@@ -213,7 +387,7 @@ def system_prompt(pid: int, task: str = "") -> str:
     plist = "\n".join(f"- #{f['id']} [{f['confidence']}] {f['title']}" for f in prior) or "- (none yet)"
     hwdev = db.q("SELECT device, label FROM hw_allowed WHERE project_id=?", pid)
     hw = ("Real hardware is attached to this project through the hardware bridge: "
-          + "; ".join(f"{d['device']} ({d['label']})" for d in hwdev)
+          + "; ".join(f"{d['device']} ({hardware.called(d['label'], hardware.name_of(d['device']))})" for d in hwdev)
           + ". Start with hw_devices. Prefer read-only operations (hw_read); save results, then analyse the files "
           "with the normal tools. hw_write asks the user and waits: use it only when reading is not enough, "
           "say exactly why in reason, and never retry a denied action. For an unknown serial port run "
@@ -289,54 +463,90 @@ Findings already recorded in this project (from earlier questions):
 
 # ---------------------------------------------------------------- one model turn
 
-async def chat_turn(run_id: int, model: str, num_ctx: int, messages: list, use_tools: bool, given: list | None = None) -> dict:
-    """One answer of the model. given: the tools it gets in place of the run's own (talk.py)."""
+async def _ollama(run_id: int, model: str, num_ctx: int, messages: list, offered: list | None):
+    """One answer from Ollama, piece by piece: {"thinking"}, {"content"}, {"tool_calls"}, in the end {"done"} with the numbers"""
     payload = {"model": model, "messages": messages, "stream": True, "think": True,
                "keep_alive": KEEP_ALIVE, "options": options(run_id, num_ctx)}
-    if use_tools:
-        payload["tools"] = given if given is not None else registry.schemas_for(run_id, tools.schemas(run_id))
-    thinking, content, calls, final = "", "", [], {}
-    t0, first, n = time.time(), None, 0
-    live(run_id, phase="reading context", detail="", thinking="", text="", tps=None, since=t0, chars=0, heard=None)
+    if offered is not None:
+        payload["tools"] = offered
     async with client.stream("POST", "/api/chat", json=payload,
                              timeout=httpx.Timeout(None, connect=10)) as resp:
         if resp.status_code != 200:
-            raise RunError(f"Ollama error {resp.status_code}: {(await resp.aread())[:500].decode()}")
+            why = (await resp.aread())[:500].decode()
+            raise OutOfRoom(why) if small_portions(run_id, model, num_ctx, why) else RunError(f"Ollama error {resp.status_code}: {why}")
         async for line in resp.aiter_lines():
-            check_cancel(run_id)
             if not line.strip():
+                yield {}
                 continue
             chunk = json.loads(line)
             if "error" in chunk:  # mid-stream: usually the model emitted a tool call Ollama can't parse
-                raise ModelGlitch(str(chunk["error"]))
-            msg = chunk.get("message") or {}
-            if msg.get("thinking") or msg.get("content") or msg.get("tool_calls"):
-                n += 1
+                raise (OutOfRoom if small_portions(run_id, model, num_ctx, str(chunk["error"])) else ModelGlitch)(str(chunk["error"]))
+            yield chunk.get("message") or {}
+            if chunk.get("done"):
+                speed = lambda k: chunk[k + "_count"] / (chunk[k + "_duration"] / 1e9) if chunk.get(k + "_count") and chunk.get(k + "_duration") else None
+                yield {"done": {"prompt": chunk.get("prompt_eval_count"), "out": chunk.get("eval_count"), "read_tps": speed("prompt_eval"), "write_tps": speed("eval")}}
+
+
+async def _other(run_id: int, model: str, num_ctx: int, messages: list, offered: list | None):
+    """The same from the other engine (engine.py). If that stops in the middle, the answer begins anew as soon as it is back."""
+    for more in (2, 1, 0):
+        try:
+            async with aclosing(engine.talk(model, messages, offered)) as pieces:
+                async for piece in pieces:
+                    yield piece
+            return
+        except engine.Trouble as e:
+            raise RunError(f"engine: {e}")
+        except engine.Glitch as e:
+            raise ModelGlitch(str(e))
+        except engine.Gone as e:
+            if not more:
+                raise RunError(f"engine: it stopped three times in a row ({e}). Look at what it says there")
+            db.add_step(run_id, "status", f"The engine stopped in the middle of this step ({str(e)[:150]}). The step begins again when it is back.")
+            yield {"again": True}
+            if not await engine.back(model, lambda: check_cancel(run_id)):
+                raise RunError("engine: it stopped and didn't come back. Look at what it says there")
+
+
+async def chat_turn(run_id: int, model: str, num_ctx: int, messages: list, use_tools: bool, given: list | None = None) -> dict:
+    """One answer of the model. given: the tools it gets in place of the run's own (talk.py)."""
+    offered = (given if given is not None else registry.schemas_for(run_id, tools.schemas(run_id))) if use_tools else None
+    other = engine.ours(model)
+    thinking, content, calls, done = "", "", [], {}
+    t0, first, n = time.time(), None, 0
+    live(run_id, phase="reading context", detail="", thinking="", text="", tps=None, since=t0, chars=0, heard=None)
+    async with aclosing((_other if other else _ollama)(run_id, model, num_ctx, messages, offered)) as pieces:      # closed at once when it's stopped: then the engine stops too
+        async for p in pieces:
+            check_cancel(run_id)
+            if p.get("again"):
+                thinking, content, calls, first, n = "", "", [], None, 0
+                live(run_id, phase="loading model", detail=model, thinking="", text="", tps=None, since=time.time(), chars=0, heard=None)
+                continue
+            new = (p.get("thinking") or "") + (p.get("content") or "")
+            if new or p.get("tool_calls"):
+                n += max(1, len(new) // 4) if other else 1       # Ollama sends token by token, the others several at once
                 first = first or time.time()
                 rate = n / max(time.time() - first, 1e-3)
-            if msg.get("thinking"):
-                thinking += msg["thinking"]
+            if p.get("thinking"):
+                thinking += p["thinking"]
                 live(run_id, phase="thinking", thinking=thinking[-4000:], tps=round(rate, 1), since=first, chars=len(thinking) + len(content), heard=time.time())
-            if msg.get("content"):
-                content += msg["content"]
+            if p.get("content"):
+                content += p["content"]
                 live(run_id, phase="writing", text=content[-4000:], tps=round(rate, 1), since=first, chars=len(thinking) + len(content), heard=time.time())
-            if msg.get("tool_calls"):
-                calls.extend(msg["tool_calls"])
-            if chunk.get("done"):
-                final = chunk
-    if not final:
+            calls += p.get("tool_calls") or []
+            if p.get("left") is not None:       # what stood in the answer was a call
+                content = p["left"]
+            done = p.get("done") or done
+    if not done:
         raise ModelGlitch("the model's output stream ended early")
-    ctx_used = (final.get("prompt_eval_count") or 0) + (final.get("eval_count") or 0)
-    pe_ms = (final.get("prompt_eval_duration") or 0) / 1e6
-    ev_ms = (final.get("eval_duration") or 0) / 1e6
+    tenth = lambda x: round(x, 1) if x else None
     stats = {
-        "ctx_used": ctx_used, "num_ctx": num_ctx,
-        "prompt_tokens": final.get("prompt_eval_count"), "gen_tokens": final.get("eval_count"),
-        "prefill_tps": round(final["prompt_eval_count"] / (pe_ms / 1000), 1) if pe_ms else None,
-        "gen_tps": round(final["eval_count"] / (ev_ms / 1000), 1) if ev_ms else None,
+        "ctx_used": (done["prompt"] or 0) + (done["out"] or 0), "num_ctx": num_ctx,
+        "prompt_tokens": done["prompt"], "gen_tokens": done["out"],
+        "prefill_tps": tenth(done["read_tps"]), "gen_tps": tenth(done["write_tps"]),
         "seconds": round(time.time() - t0, 1),
     }
-    live(run_id, ctx_used=ctx_used, num_ctx=num_ctx, last_stats=stats)
+    live(run_id, ctx_used=stats["ctx_used"], num_ctx=num_ctx, last_stats=stats)
     return {"thinking": thinking, "content": content, "tool_calls": calls, "stats": stats}
 
 def own_turn(res: dict) -> dict:
@@ -429,8 +639,8 @@ async def run_agent(run_id: int):
     status, error, answer = "done", None, None
     try:
         await asyncio.to_thread(vm.run_starts, run_id, pid)
-        PACE[run_id] = await pace(model)
-        await ensure_loaded(run_id, model, num_ctx)
+        PACE[run_id] = await pace(model, num_ctx)
+        num_ctx = await ensure_loaded(run_id, model, num_ctx) or num_ctx
         if creator.is_app(pid) and creator.begin(pid) == "spec":
             db.add_step(run_id, "status", "Clean-room step 1 of 2: studying the original app and writing SPEC.md "
                                           "(a description of what it does, no code). The build step follows.")
@@ -465,10 +675,12 @@ async def run_agent(run_id: int):
                 wrap_up_sent = True
             try:
                 res = await chat_turn(run_id, model, num_ctx, messages, use_tools=not last)
+            except OutOfRoom:
+                continue
             except ModelGlitch as g:
                 glitches += 1
                 if glitches > MAX_GLITCHES:
-                    raise RunError(f"Ollama: {g} (gave up after {MAX_GLITCHES} retries)")
+                    raise RunError(f"{'engine' if engine.ours(model) else 'Ollama'}: {g} (gave up after {MAX_GLITCHES} retries)")
                 db.add_step(run_id, "status", f"Model output was malformed ({str(g)[:150]}); retrying.")
                 messages.append({"role": "user", "content":
                                  "[system] Your previous reply could not be parsed (malformed tool call). "
@@ -580,7 +792,7 @@ async def run_agent(run_id: int):
         status, error = "failed", str(e)
         db.add_step(run_id, "error", str(e))
     except httpx.HTTPError as e:
-        status, error = "failed", f"lost connection to Ollama: {e!r}"
+        status, error = "failed", f"lost connection to {'the other engine' if engine.ours(model) else 'Ollama'}: {e!r}"
         db.add_step(run_id, "error", error)
     except Exception as e:
         status, error = "failed", f"internal error: {type(e).__name__}: {e}"
@@ -636,13 +848,18 @@ async def reflect(run_id: int, model: str, num_ctx: int):
     if not inp:
         return
     live(run_id, phase="saving notes for next time", detail="", thinking="", text="")
-    payload = {"model": model, "stream": False, "think": False, "format": "json", "keep_alive": KEEP_ALIVE,
-               "options": options(run_id, num_ctx),  # same context size: no model reload
-               "messages": [{"role": "system", "content": memory.REFLECT}, {"role": "user", "content": inp}]}
-    r = await client.post("/api/chat", json=payload, timeout=httpx.Timeout(600, connect=10))
-    if r.status_code != 200:
-        raise RunError(f"Ollama {r.status_code}")
-    saved = memory.apply_reflection(run_id, (r.json().get("message") or {}).get("content", ""))
+    messages = [{"role": "system", "content": memory.REFLECT}, {"role": "user", "content": inp}]
+    if engine.ours(model):
+        text = await engine.note(model, messages)
+    else:
+        payload = {"model": model, "stream": False, "think": False, "format": "json", "keep_alive": KEEP_ALIVE,
+                   "options": options(run_id, num_ctx),  # same context size: no model reload
+                   "messages": messages}
+        r = await client.post("/api/chat", json=payload, timeout=httpx.Timeout(600, connect=10))
+        if r.status_code != 200:
+            raise RunError(f"Ollama {r.status_code}")
+        text = (r.json().get("message") or {}).get("content", "")
+    saved = memory.apply_reflection(run_id, text)
     db.add_step(run_id, "status", ("Saved notes for next time:\n" + "\n".join(f"- {s}" for s in saved))
                 if saved else "Nothing new to note for next time.", meta={"memory": saved})
 

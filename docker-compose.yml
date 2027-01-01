@@ -10,9 +10,13 @@ services:
       - "${REBENCH_ADDRESS:-127.0.0.1}:8095:8000"
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    networks: [default, engine]
     environment:
-      OLLAMA_URL: http://host.docker.internal:11434
       # These have their own lines in .env (see .env.example).
+      OLLAMA_URL: "${OLLAMA_URL-http://host.docker.internal:11434}"   # empty: no Ollama, only the engine below
+      ENGINE_URL: "${ENGINE_URL:-}"                    # other engines: llama.cpp, Strata, Basalt ... (docs/engines.md)
+      ENGINE_KEY: "${ENGINE_KEY:-}"                    # its key, if it wants one
+      ENGINE_GB: "${ENGINE_GB:-}"                      # RAM their models take, when they run on this server
       DEFAULT_MODEL: "${DEFAULT_MODEL:-qwen4:35b-a3b-q4_K_M}"
       DEFAULT_CTX: "${DEFAULT_CTX:-131072}"
       NUM_THREAD: "${NUM_THREAD:-8}"                   # processor threads Ollama may use for a request
@@ -20,6 +24,7 @@ services:
       RESERVE_GB: "${RESERVE_GB:-6}"                   # RAM that stays free for everything else when a model is loaded
       KEEP_ALIVE: "${KEEP_ALIVE:-30m}"                 # a model nobody uses leaves the memory after this long
       DRAFT_TOKENS: "${DRAFT_TOKENS-1}"                # how many words ahead a model guesses that can (Qwen 4); empty: as its makers set it (4)
+      BATCH_TOKENS: "${BATCH_TOKENS-1024}"            # how many tokens a model reads at once, up to 128K of context; empty: Ollama's 512
       REBENCH_HOSTS: "${REBENCH_HOSTS:-}"   # names of your own it may be opened under (app/door.py)
       SEARX_URL: http://rebench-searxng:8080
       COCKPIT_PORT: "${COCKPIT_PORT-9090}"   # where the button "Go in and look" leads; empty: no Cockpit here
@@ -111,6 +116,73 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+
+  # Optional: Strata as a second engine (docs/engines.md). Turned on by host/strata.py, which downloads and prepares it.
+  # It sees its own folder, one graphics card and the model file. On its network there is only RE Bench, and no way out.
+  rebench-strata: &strata
+    image: rebench:latest
+    container_name: rebench-strata
+    profiles: ["strata"]
+    restart: unless-stopped
+    working_dir: /opt/strata/control
+    command: ["/opt/strata/control/python/bin/python3", "-s", "serve/server.py", "--engine", "strata", "--config", "/opt/strata/work/strata.json",
+              "--offline", "--host", "0.0.0.0", "--port", "8080"]
+    networks: [engine]
+    user: "${STRATA_USER:-1000:1000}"
+    read_only: true
+    tmpfs:
+      - /tmp:size=1g,mode=1777
+    environment:
+      HOME: /tmp
+      CUDA_VISIBLE_DEVICES: "0"      # the one card it gets
+      STRATA_NO_ACQUIRE: "1"         # never downloads anything by itself
+      STRATA_UPDATE_CHECK: "0"
+    volumes:
+      - ${STRATA_DIR:-./strata}/control:/opt/strata/control:ro
+      - ${STRATA_DIR:-./strata}/engine:/opt/strata/engine:ro
+      - ${STRATA_DIR:-./strata}/work:/opt/strata/work:ro
+      - ${STRATA_MODEL:-/dev/null}:/model.gguf:ro
+      - ${STRATA_PICTURES:-/dev/null}:/pictures.gguf:ro      # lets the model see
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${STRATA_GPU:-0}"]
+              capabilities: [gpu]
+    ulimits:
+      memlock: -1
+    shm_size: 2g
+    stop_grace_period: 1m
+    mem_limit: 32g           # as much as Ollama may use; it has one of the two loaded at a time
+    memswap_limit: 32g
+    oom_score_adj: 800       # if the kernel ever has to end something, then this and not your services
+    cpu_shares: 256
+    pids_limit: 512
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  # The same for a second model, if host/strata.py was given two. RE Bench lets only one of them have its model in memory.
+  rebench-strata-2:
+    <<: *strata
+    container_name: rebench-strata-2
+    profiles: ["strata2"]
+    volumes:
+      - ${STRATA_DIR:-./strata}/control:/opt/strata/control:ro
+      - ${STRATA_DIR:-./strata}/engine:/opt/strata/engine:ro
+      - ${STRATA_DIR:-./strata}/work2:/opt/strata/work:ro
+      - ${STRATA_MODEL_2:-/dev/null}:/model.gguf:ro
+      - ${STRATA_PICTURES_2:-/dev/null}:/pictures.gguf:ro
+
+networks:
+  default:
+  engine:
+    internal: true
+    # "isolated": what runs on it can't reach this server's own open ports either. Docker has that from version 28 on, and host/strata.py sets it then.
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: "${ENGINE_NET:-nat}"
 
 volumes:
   rebench-data:
