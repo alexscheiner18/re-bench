@@ -36,7 +36,7 @@ class Engine:
     """kind: strata, basalt, llama, old (a llama.cpp that says less) or vllm. say: what it streams, one list of events per question."""
     def __init__(self, kind="strata", loaded=True, ctx=131072, say=(), model=M[1:], vision=False):
         self.kind, self.loaded, self.ctx, self.say, self.model, self.vision = kind, loaded, ctx, list(say), model, vision
-        self.asked, self.down, self.starting, self.loads, self.silent = [], False, 0, None, False
+        self.asked, self.down, self.starting, self.loads, self.silent, self.late = [], False, 0, None, False, 0
 
     def row(self):
         r = {"id": self.model, "object": "model", "owned_by": {"llama": "llamacpp", "old": "llamacpp"}.get(self.kind, self.kind)}
@@ -54,6 +54,9 @@ class Engine:
         self.asked.append((path, body, r.headers.get("authorization")))
         if self.down:
             raise httpx.ConnectError("refused")
+        if self.late and path in ("/health", "/v1/models"):
+            self.late -= 1
+            raise httpx.ReadTimeout("late")
         if self.starting:
             self.starting -= path == "/health"
             return httpx.Response(503, json={"error": {"message": "Loading model", "type": "unavailable_error", "code": 503}})
@@ -305,6 +308,33 @@ e = Engine(loaded=False)
 e.silent = True
 m = go(lambda: engine.load(M), e)
 check("one that answers but never says it has its model: asked for one word, and only once", m["loaded"] and sum(p == "/v1/chat/completions" for p, _, _ in e.asked) == 1, e.asked)
+both = [Engine(), Engine(loaded=False, model="qwen4-uncensored-35b")]
+
+
+async def stalls():
+    """The server stands still while the second model loads, and neither engine answers in time. It happened on the live server."""
+    await engine.look()
+    for x in both:
+        x.late = 5
+    return await engine.load("@qwen4-uncensored-35b")
+
+
+check("the whole server stands still while a model loads: that is waited for", go(stalls, both)["id"] == "qwen4-uncensored-35b" and both[1].loaded)
+e = Engine()
+e.late = 3
+check("... also when nothing was heard from it before", go(lambda: engine.load(M), e)["loaded"] and not e.late)
+
+
+async def goes_on():
+    was, e.late = await engine.models(), 9
+    engine.ALL[0].at = 0
+    late = await engine.models()
+    engine.ALL[0].at = engine.ALL[0].heard = 0
+    return was == late and len(was) == 1, await engine.models()
+
+
+e = Engine()
+check("... and the menus keep its model meanwhile, but not for ever", go(goes_on, e) == (True, []))
 e = Engine("llama")
 e.starting = 6
 check("still starting: it is waited for", go(lambda: engine.load(M), e)["loaded"] and e.starting == 0)

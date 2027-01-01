@@ -17,6 +17,7 @@ import httpx
 KEY = os.environ.get("ENGINE_KEY", "").strip()
 NAMES = {"strata": "Strata", "basalt": "Basalt", "llamacpp": "llama.cpp", "vllm": "vLLM", "sglang": "SGLang"}
 HOLD = 3            # seconds an answer to "what are you, and what do you hold" counts: every open page asks for it
+BUSY = 120          # seconds it may keep us waiting for that answer: while a big model is loaded, the whole server stands still now and then
 LOAD_S = 1800       # this long it may take to load its model
 
 
@@ -62,7 +63,7 @@ class Engine:
     def __init__(self, url: str):
         self.url = re.sub(r"/+(v1/*)?$", "", url.strip())
         self.client = httpx.AsyncClient(base_url=self.url, headers={"Authorization": f"Bearer {KEY}"} if KEY else {}, timeout=httpx.Timeout(30, connect=3))
-        self.at, self.it = 0.0, None
+        self.at, self.it, self.heard = 0.0, None, 0.0
 
     async def look(self, fresh: bool = False) -> dict | None:
         """What it is and what it holds right now. None: it doesn't answer."""
@@ -74,8 +75,11 @@ class Engine:
     async def _look(self) -> dict | None:
         try:
             health, listed = await self.client.get("/health", timeout=4), await self.client.get("/v1/models", timeout=4)
+        except httpx.TimeoutException:      # late, not gone: what it said last still counts
+            return self.it if time.time() - self.heard < BUSY else None
         except httpx.HTTPError:
             return None
+        self.heard = time.time()
         h, rows = _json(health), [x for x in _json(listed).get("data") or [] if isinstance(x, dict) and x.get("id") and not x.get("alias_of")]
         kind = str(h.get("service") or (rows[0].get("owned_by") if rows else "") or "").lower()
         shut = {401: "wants a key (ENGINE_KEY)", 403: "refuses RE Bench"}.get(listed.status_code)
@@ -207,12 +211,20 @@ async def make_room(model: str):
 
 async def load(model: str, tick=lambda: None) -> dict:
     """Waits until an engine holds this model and says what is known about it. tick is called again and again: it may raise to stop the waiting."""
-    end, asked = time.time() + LOAD_S, None
+    end, asked, lost = time.time() + LOAD_S, None, None
     try:
         while True:
             tick()
             await look(fresh=True)
-            e, m = _find(model)
+            try:
+                e, m = _find(model)
+                lost = None
+            except Trouble:
+                lost = lost or time.time()
+                if all(x.it for x in ALL) or time.time() - lost > (BUSY if asked else 20):       # all of them have answered, or one has been silent for too long
+                    raise
+                await asyncio.sleep(1)
+                continue
             if e and m["loaded"] and not e.it["starting"]:
                 return {**m, "name": e.it["name"]}
             if asked and asked.done():
