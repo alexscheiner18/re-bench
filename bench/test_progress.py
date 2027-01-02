@@ -124,5 +124,22 @@ check("Home gets it", live["far"]["rounds"] == 120 and live["far"]["words"] == 7
 first = json.loads(stream.split("event: state\ndata: ")[1].split("\n")[0])
 check("the project's own page gets it", first["far"]["round"] == 7 and first["far"]["words"] == 7000 and first["say"].startswith("Thinking"), first)
 
+# ---------------------------------------------------------------- the files of a project
+pid, _ = new_run()
+base = db.project_dir(pid)
+for i in range(2050):
+    p = base / "_unpacked" / f"{i:05}"
+    p.parent.mkdir(exist_ok=True)
+    p.touch()
+(base / "out").mkdir()
+(base / "out" / "handoff.md").write_text("# Handoff")
+(base / "zz.bin").write_text("x")
+db.ex("INSERT INTO files(project_id,name,size,sha256,created) VALUES(?,'zz.bin',1,'',0)", pid)
+(base / "aa").symlink_to("/etc")
+t = main.tree(pid)
+check("a long list of files: what it made and what you added come first", [x["path"] for x in t[:2]] == ["out/handoff.md", "zz.bin"] and len(t) == 2000, t[:3])
+check("... with the time, so the page knows which job made it", abs(t[0]["time"] - time.time()) < 60 and t[1]["upload_id"], t[:2])
+check("... and a link to a folder outside isn't followed", not any(x["path"].startswith("aa") for x in t))
+
 print("ALL PASSED" if not failed else f"{failed} FAILED")
 sys.exit(bool(failed))

@@ -288,6 +288,15 @@ pre.cmd{display:block;font-size:14.5px;max-height:190px}
 .codebox{display:flex;align-items:flex-start;margin:0 0 14px;border-radius:10px;background:var(--deep);border:1px solid var(--line)}
 .codebox pre{flex:1;min-width:0;overflow:auto;padding:12px 14px;font:14.5px/1.55 var(--mono);white-space:pre;max-height:520px}
 .codebox .iconb{margin:2px}
+.codebox.named{display:block}
+.cbar{display:flex;align-items:center;gap:4px;padding:5px 6px 5px 14px;border-bottom:1px solid var(--line);color:var(--soft);font-size:14.5px}
+.cbar .btn{flex:none}
+.made{margin:4px 0 18px;padding:12px 16px 6px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+.made h3{font-size:16px;font-weight:650;margin:0 0 2px}
+.made h3+.frow{border-top:0}.made .frow .btn{flex:none}
+.made .under{margin:2px 0 4px -6px}.made .under:empty{display:none}.made .under .btn:not(.quiet){margin:6px 0 4px 6px}
+.flink{text-decoration:underline;text-decoration-color:var(--copper);text-underline-offset:4px}
+.frow .btn+.iconb{margin-left:-8px}
 .tablewrap{overflow:auto;margin:0 0 16px;border:1px solid var(--line);border-radius:10px}
 .tablewrap table{overflow-wrap:break-word;border-collapse:collapse;width:100%;font-size:15.5px;line-height:1.45}
 .tablewrap th,.tablewrap td{text-align:left;vertical-align:top;padding:9px 13px;border-top:1px solid var(--line);min-width:90px}

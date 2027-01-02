@@ -26,7 +26,7 @@ async function renderProject(pid, runId, tab) {
   const getStory = async (rid) => { const s = await api("GET", `/api/runs/${rid}/story`); stories.set(rid, s); return s; };
   /* The talk about this project is on screen, in place of its answers or versions. */
   let talking = tab === "talk" || ((!tab || tab === "plan") && !runId && said.rows.length > 0 && !(p.runs[0] && p.runs[0].created > p.talked));
-  const tk = talkOf(pid, p.model, said, { picked: () => ask.mark(), read: () => (phone.matches ? toTab("plan") : openSide("plan")), head: (id) => { const r = p.runs.find((x) => x.id === id); return r && r.head; }, talk: () => { toTab("talk"); ask.focus(); }, work: () => toTab("main"), jobs: () => p.runs.length + (p.versions || []).length > 0,
+  const tk = talkOf(pid, p.model, said, { name: () => p.name, picked: () => ask.mark(), read: () => (phone.matches ? toTab("plan") : openSide("plan")), head: (id) => { const r = p.runs.find((x) => x.id === id); return r && r.head; }, talk: () => { toTab("talk"); ask.focus(); }, work: () => toTab("main"), jobs: () => p.runs.length + (p.versions || []).length > 0,
     started: (id) => { const to = `#/p/${pid}/r/${id}`; if (location.hash === to) route(); else location.hash = to; },
     changed: (fresh) => { if (fresh && !phone.matches) { leave(); if (sideShut()) sideShut(false); sideTab = "plan"; } drawMain(); drawSide(); } });
   const story = async (rid) => { const s = stories.get(rid); return s && !active(s.run) ? s : getStory(rid); };      // one from while it still worked is out of date
@@ -82,12 +82,46 @@ async function renderProject(pid, runId, tab) {
   }
   function answer(r) {
     const cites = r.cites.filter((id) => p.refs[id]), stop = r.stopped, kept = p.findings.filter((f) => f.run_id === r.id).length;
+    const made = madeBox(r);
+    if (stop) made.load(null);
     if (stop) return [el("h2", { class: "headline", text: stop.text }), stop.tip && el("p", { class: "soft", text: stop.tip }), kept ? el("p", { class: "soft", text: `${plural(kept, "finding")} it already had ${kept === 1 ? "is" : "are"} kept.` }) : null,
-      r.error && r.status === "failed" ? el("details", { class: "det" }, el("summary", {}, ic("chev", "s"), "What the server said"), el("pre", { class: "exact", text: r.error })) : null];
-    const rest = r.rest && r.rest.trim();
+      r.error && r.status === "failed" ? el("details", { class: "det" }, el("summary", {}, ic("chev", "s"), "What the server said"), el("pre", { class: "exact", text: r.error })) : null, made.node];
+    const rest = r.rest && r.rest.trim(), body = rest ? linked(md(rest, p.name), r.id) : null;
+    made.load(body);
     return [r.head ? headline(r.head) : null, cites.length ? el("p", { class: "cites" }, "Shown by ", cites.map((id) => chip(id, r.id))) : null,
-      rest ? linked(md(rest), r.id) : null,
-      r.answer ? el("div", { class: "under" }, btn("Copy answer", () => copy(r.answer), { cls: "small quiet", icon: "copy" }), btn("Ask it again", () => ask.put(r.prompt), { cls: "small quiet" })) : null];
+      made.node, body,
+      r.answer ? el("div", { class: "under" }, btn("Copy answer", () => copy(r.answer), { cls: "small quiet", icon: "copy" }), btn("Save answer", () => save(textName(r.answer, p.name), r.answer), { cls: "small quiet", icon: "down" }), btn("Ask it again", () => ask.put(r.prompt), { cls: "small quiet" })) : null];
+  }
+
+  // ---------------------------------------------------------------- the files a job made, under its answer
+  const rawOf = (f) => `${at}/raw?path=${encodeURIComponent(f.path)}`, openOf = (f) => `${at}/view?path=${encodeURIComponent(f.path)}`;
+  const canOpen = (f) => /\.html?$/i.test(f.path) && f.path.startsWith("out/");
+  const fileActs = (f, name) => [canOpen(f) && el("a", { class: "btn small quiet", href: openOf(f), target: "_blank", rel: "noopener noreferrer", title: "Opens in a new tab, sealed off and offline", text: "Open" }),
+    el("a", { class: "btn small", href: rawOf(f), download: name.split("/").pop(), "aria-label": `Save ${name}` }, ic("down", "s"), "Save")];
+  function madeBox(r) {
+    const node = el("div", { class: "made", hidden: true });
+    async function load(body) {
+      let t;
+      try { t = (await api("GET", `${at}/tree`)).filter((f) => !f.upload_id); } catch { return; }      // the answer is there without them
+      const said = new Set([...(r.answer || "").matchAll(/[\w][\w./+-]*\.\w{1,10}/g)].map((m) => m[0])), last = (f) => f.path.split("/").pop(), count = new Map();
+      for (const f of t) count.set(last(f), (count.get(last(f)) || 0) + 1);
+      const called = (f, n) => n === f.path || "out/" + n === f.path || (n === last(f) && count.get(n) === 1);
+      const named = (f) => [...said].some((n) => called(f, n)), now = (f) => r.started && f.time >= r.started - 1 && f.time <= (r.finished || Infinity) + 2;
+      const hits = new Map(t.filter((f) => said.has(last(f)) || named(f)).map((f) => [f, named(f)]));
+      const list = t.filter((f) => (app ? hits.get(f) && /\.(md|txt|pdf|csv|docx)$/i.test(f.path) : now(f) ? hits.get(f) || /^(out|vm|hardware)\//.test(f.path) : hits.get(f) && f.path.startsWith("out/"))).sort((a, b) => !!hits.get(b) - !!hits.get(a) || b.time - a.time);
+      const zip = app && (p.versions || []).length && p.versions[0].run_id === r.id;
+      for (const c of body ? body.querySelectorAll("code") : []) {        // a file's name in the text saves it too
+        const f = !c.closest("pre, a") && [...hits.keys()].find((x) => called(x, c.textContent.trim().replace(/^\.\//, "")));
+        if (f) { const a = el("a", { class: "flink", href: rawOf(f), download: last(f), title: `Save ${last(f)}` }); c.replaceWith(a); a.append(c); }
+      }
+      if (!list.length && !zip) return;
+      const more = list.length - 5;
+      fill(node, list.length ? el("h3", { text: list.length === 1 ? "The file it made" : "The files it made" }) : null, list.slice(0, 5).map((f) => { const name = f.path.replace(/^out\//, ""); return el("div", { class: "frow" }, ic("file", "cu"), el("span", { class: "grow" }, el("b", { text: name }), el("small", { text: size(f.size) })), fileActs(f, name)); }),
+        el("div", { class: "under" }, zip ? el("a", { class: "btn small", href: `${at}/app.zip` }, ic("down", "s"), "Save the whole app") : list.filter((f) => f.path.startsWith("out/")).length > 1 && el("a", { class: "btn small quiet", href: `${at}/app.zip` }, ic("down", "s"), "All as .zip"),
+          more > 0 && btn(`${more} more under Files`, () => (phone.matches ? toTab("files") : openSide("files")), { cls: "small quiet" })));
+      node.hidden = false;
+    }
+    return { node, load };
   }
 
   // ---------------------------------------------------------------- how it got there
@@ -589,10 +623,8 @@ async function renderProject(pid, runId, tab) {
     const at_ = bodies.files;
     let t;
     try { t = files.list = await api("GET", `${at}/tree`); } catch (e) { return fill(at_, el("p", { class: "bad", text: e.message })); }
-    const raw = (f) => `${at}/raw?path=${encodeURIComponent(f.path)}`, html = (f) => /\.html?$/i.test(f.path);
     const row = (f, name = f.path) => { const n = el("div", { class: "frow" }, ic("file", "soft"), el("span", { class: "grow" }, el("b", { text: name }), el("small", { text: size(f.size) })),
-      html(f) && f.path.startsWith("out/") && el("a", { class: "btn small", href: `${at}/view?path=${encodeURIComponent(f.path)}`, target: "_blank", rel: "noopener noreferrer", title: "Opens in a new tab, sealed off and offline", text: "Open" }),
-      el("a", { class: "iconb", href: raw(f), "aria-label": `Download ${name}`, title: "Download" }, ic("down")),
+      fileActs(f, name),
       f.upload_id && iconb("trash", `Remove ${name}`, () => { n.hidden = true; undoable(`${name} removed.`, () => { n.hidden = false; }, async () => { await api("DELETE", `${at}/files/${f.upload_id}`); files.list = null; if (alive) refresh(); }); })); return n; };
     const part = (name, list, extra, cut_ = 0) => (list.length || extra ? [el("div", { class: "sect" }, el("h2", { class: "h2", text: name }), extra), list.slice(0, 200).map((f) => row(f, f.path.slice(cut_))), list.length > 200 && el("p", { class: "fine", text: `And ${list.length - 200} more.` })] : null);
     const ups = t.filter((f) => f.upload_id), from = (dir) => t.filter((f) => !f.upload_id && f.path.startsWith(dir + "/")), out = from("out"), dev = from("hardware"), pics = from("screens"), rest = t.filter((f) => !f.upload_id && !/^(out|hardware|vm|screens)\//.test(f.path));

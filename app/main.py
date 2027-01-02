@@ -517,12 +517,21 @@ def tree(pid: int):
     base = db.project_dir(pid)
     uploads = {f["name"]: f["id"] for f in db.q("SELECT id,name FROM files WHERE project_id=?", pid)}
     out = []
-    for p in sorted(base.rglob("*")):
-        if p.is_file():
+    # What it made comes first: an unpacked firmware can have more files than this list has room for.
+    for top in sorted(base.iterdir(), key=lambda x: (x.name != "out", x.name not in uploads, x.name)):
+        if top.is_symlink():
+            continue
+        for p in [top] if top.is_file() else sorted(top.rglob("*")):
+            try:
+                if not p.is_file():
+                    continue
+                st = p.stat()
+            except OSError:      # a tool has just taken it away
+                continue
             rel = p.relative_to(base).as_posix()
-            out.append({"path": rel, "size": p.stat().st_size, "upload_id": uploads.get(rel)})
+            out.append({"path": rel, "size": st.st_size, "time": st.st_mtime, "upload_id": uploads.get(rel)})
             if len(out) >= 2000:
-                break
+                return out
     return out
 
 

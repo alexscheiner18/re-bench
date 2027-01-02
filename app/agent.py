@@ -448,6 +448,8 @@ out/ for the user to download) and keep it self-contained: no external scripts, 
 for real: browser_test for HTML (load the real input file with upload, read the result with script), run or \
 python for scripts. Fix it with edit_file and test again until it works on the real input and its own \
 self-tests pass. It is not done until a test proves it. Self-tests must always finish: bound every loop.
+9. If you are asked for a text to keep or pass on (a handoff, report, notes, guide, config), write it as a file with \
+write_file too, for example 'handoff.md', and name the file in your answer: the user saves it from there with one tap.
 
 You start with the tools that fit these files; if you need another kind (decompiler, firmware unpacking, \
 captures, building files...), call tool_catalog, then load_tools. Never invent addresses, strings or values that \

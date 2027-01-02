@@ -201,21 +201,70 @@ function inline(text) {
   }
   return out;
 }
-const codeBox = (text) => el("div", { class: "codebox" }, el("pre", { text, tabindex: 0 }), iconb("copy", "Copy this", () => copy(text)));
-function md(text) {
+const codeBox = (text, name) => (name ? el("div", { class: "codebox named" }, el("div", { class: "cbar" }, el("span", { class: "grow cut mono", text: name, title: name }), btn("Copy", () => copy(text), { cls: "small quiet", icon: "copy" }), btn("Save", () => save(name, text), { cls: "small", icon: "down" })), el("pre", { text, tabindex: 0 }))
+  : el("div", { class: "codebox" }, el("pre", { text, tabindex: 0 }), iconb("copy", "Copy this", () => copy(text))));
+
+/* A block between ``` lines. A document can have blocks of its own inside; they don't end it. */
+const FENCE = /^\s*(`{3,})\s*([^`]*)$/;
+function fenced(lines, i) {
+  const [, mark, info] = lines[i].match(FENCE), doc = /^(md|markdown|te?xt)\b|\.(md|txt)\b/i.test(info);
+  const read = (inside) => {
+    const code = [];
+    let deep = 0, j = i + 1;
+    for (; j < lines.length; j++) {
+      const m = lines[j].match(FENCE);
+      if (m && m[1].length >= mark.length) {
+        if (m[2].trim()) deep += inside ? 1 : 0;
+        else if (deep) deep--;
+        else return { code, info, end: j, closed: true };
+      }
+      code.push(lines[j]);
+    }
+    return { code, info, end: j };
+  };
+  const all = doc && read(true);
+  return all && all.closed ? all : read(false);
+}
+
+// ---- names for texts that are saved as a file
+const ENDINGS = { markdown: "md", md: "md", text: "txt", txt: "txt", bash: "sh", sh: "sh", shell: "sh", zsh: "sh", powershell: "ps1", ps1: "ps1", batch: "bat", bat: "bat", python: "py", py: "py", python3: "py", javascript: "js", js: "js", typescript: "ts", ts: "ts", json: "json",
+  yaml: "yaml", yml: "yaml", toml: "toml", ini: "ini", conf: "conf", env: "env", html: "html", css: "css", svg: "svg", xml: "xml", csv: "csv", sql: "sql", c: "c", h: "h", cpp: "cpp", "c++": "cpp", csharp: "cs", cs: "cs", java: "java", kotlin: "kt", swift: "swift", go: "go", rust: "rs", rs: "rs", lua: "lua", diff: "diff", patch: "patch", asm: "asm" };
+const NAMED = new RegExp(String.raw`(?:^|[\s\`"'(*/])((?:[\w-][\w.-]*)\.(?:${[...new Set([...Object.values(ENDINGS), "yml", "log", "cfg", "service", "rules", "ld", "dts"])].join("|").replace(/\+/g, "")}))(?![\w])`, "gi");
+const nameIn = (line) => { const all = [...String(line || "").matchAll(NAMED)]; return all.length ? all.pop()[1] : ""; };
+const ending = (name) => ((name.match(/\.(\w+)$/) || [])[1] || "").toLowerCase().replace(/^yml$/, "yaml");
+const slug = (t) => String(t || "").replace(/[^\p{L}\p{N}]+/gu, " ").trim().slice(0, 50).trim().replace(/ /g, "-").toLowerCase();
+const heading = (text) => slug((String(text).match(/^#{1,3}\s+(.+)$/m) || [])[1]);
+/* What a block would be called as a file: the name it came with, or one made from its heading. before: the line above it. base: what it is about. */
+function blockName(code, info, before, base) {
+  const lang = (info.trim().split(/[\s:,{]+/)[0] || "").toLowerCase(), end = ENDINGS[lang], given = nameIn(info);
+  if (given) return given;
+  if (lang === "dockerfile") return "Dockerfile";
+  const top = nameIn((code[0] || "").match(/^\s*(?:#|\/\/|<!--|--|;|\/\*)\s*\S+(?:\s*(?:-->|\*\/))?\s*$/) ? code[0] : ""), fits = (n) => n && (!end || ending(n) === end);
+  if (fits(top)) return top;
+  if (fits(nameIn(before))) return nameIn(before);
+  if (code.length < 4) return "";       // a command or two: copying is enough
+  return ((end === "md" && heading(code.join("\n"))) || slug(base) || "text") + "." + (end || "txt");
+}
+
+const textName = (text, base) => (heading(text) || slug(base) || "answer") + ".md";
+
+/* text: what it wrote. base: what its files are called if they have no name. */
+function md(text, base) {
   const root = el("div", { class: "prose" }), lines = String(text || "").replace(/\r/g, "").split("\n");
   const item = /^\s*([-*•]|\d+[.)])\s+(.*)/;
   let para = [];
+  let above = "";       // the last line of text, which may say what the next block is called
+  const block = (at, cut = 0) => { const f = fenced(lines, at), code = f.code.map((x) => x.slice(Math.min(cut, x.search(/\S|$/)))); return { end: f.end, node: codeBox(code.join("\n"), blockName(code, f.info, above, base)) }; };
   const flush = () => { if (para.length) root.append(el("p", {}, inline(para.join(" ")))); para = []; };
   for (let i = 0; i < lines.length; i++) {
     const ln = lines[i];
-    if (/^\s*```/.test(ln)) {
+    if (FENCE.test(ln)) {
       flush();
-      const code = [];
-      for (i++; i < lines.length && !/^\s*```/.test(lines[i]); i++) code.push(lines[i]);
-      root.append(codeBox(code.join("\n")));
+      const b = block(i);
+      root.append(b.node); i = b.end; above = "";
       continue;
     }
+    if (ln.trim()) above = ln;
     const h = ln.match(/^(#{1,6})\s+(.*)/) || ln.match(/^(\*\*)([^*]{2,60}):?\*\*:?\s*$/);
     if (h) { flush(); root.append(el("h3", {}, inline(h[2]))); continue; }
     if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(ln)) { flush(); continue; }
@@ -243,12 +292,11 @@ function md(text) {
           const next = j < lines.length && lines[j].match(item);
           if (next && /\d/.test(next[1]) === ordered) { i = j - 1; continue; }
         }
+        if (lines[i].trim() && !FENCE.test(lines[i])) above = lines[i];
         if (m) list.append(el("li", {}, inline(m[2])));
-        else if (/^\s{2,}```/.test(lines[i]) && list.lastChild) {     // code on lines of its own that belongs to the item
-          const code = [];
-          for (i++; i < lines.length && !/^\s*```/.test(lines[i]); i++) code.push(lines[i]);
-          const cut = Math.min(...code.filter((x) => x.trim()).map((x) => x.search(/\S/)));
-          add(list.lastChild, codeBox(code.map((x) => x.slice(cut)).join("\n")));
+        else if (/^\s{2,}/.test(lines[i]) && FENCE.test(lines[i]) && list.lastChild) {     // code on lines of its own that belongs to the item
+          const code = fenced(lines, i).code.filter((x) => x.trim()), b = block(i, code.length ? Math.min(...code.map((x) => x.search(/\S/))) : 0);
+          add(list.lastChild, b.node); i = b.end;
         }
         else if (/^\s{2,}\S/.test(lines[i]) && list.lastChild) add(list.lastChild, " ", inline(lines[i].trim()));
         else break;
@@ -263,6 +311,13 @@ function md(text) {
   return root;
 }
 
+/* Saves a text as a file on this device. Always sent as plain data, so no browser opens it as a page of this app. */
+function save(name, text) {
+  const url = URL.createObjectURL(new Blob([text.endsWith("\n") ? text : text + "\n"], { type: "application/octet-stream" })), a = el("a", { href: url, download: name, hidden: true });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  toast(`Saving ${name}.`);
+}
 async function copy(text) {
   try { await navigator.clipboard.writeText(text); }
   catch {     // browsers only allow the clipboard on https or localhost: use the old way on a plain http address

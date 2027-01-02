@@ -5,7 +5,7 @@ const promptFor = (pl) => (pl.kind === "build" ? `For building an app: ${PLATFOR
 
 /* The talk of one project. s: what the server said about it.
    on: what the page does. changed(fresh): something came in, fresh: a new prompt. picked(): an answer was tapped. read(), talk(), work(): show the
-   prompt, the talk, the job. started(id): a job began. jobs(): were there any yet? head(id): what a job said in one line. */
+   prompt, the talk, the job. started(id): a job began. jobs(): were there any yet? head(id): what a job said in one line. name(): what the project is called. */
 function talkOf(pid, model, s, on) {
   const at = `/api/projects/${pid}`, list = el("div", { class: "trows" }), busyBox = el("div"), node = el("div", { class: "talk" }, list, busyBox), planNode = el("div", { class: "planbox" });
   const picks = new Map();                  // question -> the answer that was tapped or typed, until it is sent
@@ -31,7 +31,7 @@ function talkOf(pid, model, s, on) {
       open && el("div", { class: "under" }, btn("Try again", async (e) => { e.currentTarget.disabled = true; try { set(await api("POST", at + "/talk/again")); } catch (x) { toast(x.message); } }, { cls: "small" })));
     const newest = r.planned && r === s.rows.filter((x) => x.planned).pop(), reply = s.rows[s.rows.indexOf(r) + 1];
     const qs = (r.asked || []).filter((q) => open || !((reply && reply.asked) || []).some((a) => a.question === q.question));     // what you answered stands in your answer
-    return el("article", { class: "says" }, who(el("span", { class: "soft", text: took(r.seconds) })), md(r.text || (r.planned ? "I’ve written the prompt." : "")), qs.length > 0 && el("div", { class: "qs" }, qs.map((q) => question(q, open))),
+    return el("article", { class: "says" }, who(el("span", { class: "soft", text: took(r.seconds) })), md(r.text || (r.planned ? "I’ve written the prompt." : ""), on.name()), (r.text || "").length > 280 && el("div", { class: "under" }, btn("Copy", () => copy(r.text), { cls: "small quiet", icon: "copy" }), btn("Save", () => save(textName(r.text, on.name()), r.text), { cls: "small quiet", icon: "down" })), qs.length > 0 && el("div", { class: "qs" }, qs.map((q) => question(q, open))),
       newest ? el("button", { type: "button", class: "card nextq", onclick: on.read }, ic("file", "cu"), el("span", { class: "grow" }, el("b", { text: "The prompt is ready" }), el("small", { text: "Read it, change it, or start it." })), ic("chev", "s"))
         : r.planned ? el("p", { class: "fine", text: "It wrote the prompt here. There’s a newer one now." }) : null);
   }
@@ -111,7 +111,7 @@ function talkOf(pid, model, s, on) {
       el("p", { class: "goal", text: pl.goal }), el("ol", { class: "psteps" + (many ? "" : " one") }, pl.steps.map((x, i) => stepRow(x, i, many))),
       pl.agreed.length ? [el("h3", { text: "What you agreed" }), el("ul", { class: "agreed" }, pl.agreed.map((a) => el("li", { text: a })))] : null,
       many && pl.next != null || many && pl.running != null ? setrow("Stop after each step", "So you can look, and change the prompt.", sw(pl.stop, "Stop after each step", async (v) => { set(await api("PATCH", at + "/plan", { stop: v })); })) : null,
-      pl.prompt && el("details", { class: "det" }, el("summary", {}, ic("chev", "s"), "Word for word, as it gets it"), el("pre", { class: "exact", text: pl.prompt, tabindex: 0 }), btn("Copy", () => copy(pl.prompt), { cls: "small quiet", icon: "copy" })),
+      pl.prompt && el("details", { class: "det" }, el("summary", {}, ic("chev", "s"), "Word for word, as it gets it"), el("pre", { class: "exact", text: pl.prompt, tabindex: 0 }), el("div", { class: "under" }, btn("Copy", () => copy(pl.prompt), { cls: "small quiet", icon: "copy" }), btn("Save", () => save(`${slug(on.name()) || "job"}-prompt.md`, pl.prompt), { cls: "small quiet", icon: "down" }))),
       el("div", { class: "vacts" }, acts()));
     if (open && $("details", planNode)) $("details", planNode).open = true;
   }

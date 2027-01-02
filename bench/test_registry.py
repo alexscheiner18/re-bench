@@ -83,6 +83,9 @@ for text, want in (("Go through it and tell me the number", False), ("Where does
                    ("Is this Go binary safe?", True), ("It is written in Go.", True), ("compiled with go 1.22", True), ("a golang agent", True), ("Which Go version built it?", True)):
     check(f"the language, not the verb: {text}", ("go" in registry.initial_tools(empty, text, S)[1]) == want)
 
+for text, want in (("Write a handoff for the next chat", True), ("Give me the result as a file", True), ("make me a short report about it", True), ("Put it into a document", True), ("write it up in a README", True), ("save this as a text file", True),
+                   ("What does this file do?", False), ("Tell me what the report says", False), ("Which files does it open?", False), ("What password does it send?", False)):
+    check(f"asked for a file: {text}", ("write_file" in registry.initial_tools(empty, text, S)[0]) == want)
 names, cats = registry.initial_tools(pid, "Build me a standalone HTML tool that decodes this", S)
 check("build prompt adds build tools", "build" in cats and "browser_test" in names, str(cats))
 

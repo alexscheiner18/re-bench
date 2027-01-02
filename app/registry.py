@@ -157,6 +157,9 @@ def _pyinst(p: Path) -> bool:
 
 PROMPT_HINTS = [
     (r"\b(build|make|create|write)\b.*\b(tool|html|page|decoder|script|parser)\b|\bhtml\b", "build"),
+    # a text to keep or pass on: a file, not only an answer
+    (r"\bhand-?off\b|\bread-?me\b|\bwrite-?up\b|\bcheat ?sheet\b|\bas an? (\w+ )?(file|document)\b|\b(give|make|write|create|save|export|send|put|turn) (me |it |this |that |up |down )*"
+     r"(in |to |into |as )?(a|an|the|some) (\w+ )?(file|document|report|notes?|guide|summary)\b(?! (is|does|was|has)\b)", "build"),
     (r"firmware|vmlinu[xz]|kernel|unblob|qemu|initrd|router|squashfs|flash dump|bootloader|u-?boot|\.bin\b|stm32|nrf5|rp2040|esp32|microcontroller|mcu\b|"
      r"register|peripheral|cortex-m", "firmware"),
     (r"pcap|packet|network capture|wireshark|dns|traffic", "captures"),
